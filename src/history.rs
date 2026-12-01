@@ -13,6 +13,7 @@ pub(crate) fn audio_clip_to_data(
         input_channel: clip.input_channel,
         muted: clip.muted,
         reversed: clip.reversed,
+        groove: clip.groove.clone(),
         gain_db: clip.gain_db,
         peaks_file: clip.peaks_file.clone(),
         fade_enabled: clip.fade_enabled,
@@ -46,6 +47,7 @@ pub(crate) fn midi_clip_to_data(
         input_channel: clip.input_channel,
         muted: clip.muted,
         reversed: clip.reversed,
+        groove: clip.groove.clone(),
         grouped_clips: clip.grouped_clips.iter().map(midi_clip_to_data).collect(),
     }
 }

@@ -335,6 +335,8 @@ pub struct AudioClipData {
     #[serde(default)]
     pub reversed: bool,
     #[serde(default)]
+    pub groove: Option<crate::groove::GrooveSettings>,
+    #[serde(default)]
     pub gain_db: f32,
     pub peaks_file: Option<String>,
     pub fade_enabled: bool,
@@ -369,6 +371,8 @@ pub struct MidiClipData {
     pub muted: bool,
     #[serde(default)]
     pub reversed: bool,
+    #[serde(default)]
+    pub groove: Option<crate::groove::GrooveSettings>,
     pub grouped_clips: Vec<MidiClipData>,
 }
 
@@ -1142,6 +1146,7 @@ pub enum Action {
         input_channel: usize,
         muted: bool,
         reversed: bool,
+        groove: Option<crate::groove::GrooveSettings>,
         gain_db: f32,
         peaks_file: Option<String>,
         kind: Kind,
@@ -1219,6 +1224,12 @@ pub enum Action {
         clip_index: usize,
         kind: Kind,
         reversed: bool,
+    },
+    SetClipGroove {
+        track_name: String,
+        clip_index: usize,
+        kind: Kind,
+        groove: Option<crate::groove::GrooveSettings>,
     },
     SetClipGainDb {
         track_name: String,
@@ -2115,6 +2126,7 @@ mod tests {
             input_channel: 1,
             muted: true,
             reversed: false,
+            groove: None,
             gain_db: 0.0,
             peaks_file: Some("peaks/group.json".to_string()),
             fade_enabled: false,
@@ -2170,6 +2182,7 @@ mod tests {
             input_channel: 3,
             muted: true,
             reversed: false,
+            groove: None,
             grouped_clips: vec![MidiClipData {
                 name: "child.mid".to_string(),
                 start: 0,

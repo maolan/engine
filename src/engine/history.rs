@@ -406,6 +406,7 @@ mod tests {
                 input_channel: 0,
                 muted: false,
                 reversed: false,
+                groove: None,
                 gain_db: 0.0,
                 peaks_file: None,
                 kind: Kind::Audio,
@@ -1651,6 +1652,7 @@ mod undo_consistency {
                 input_channel: 0,
                 muted: false,
                 reversed: false,
+                groove: None,
                 gain_db: 0.0,
                 peaks_file: None,
                 kind: Kind::Audio,
@@ -2143,6 +2145,7 @@ mod undo_consistency {
             | Action::SetClipBounds { .. }
             | Action::SetClipMuted { .. }
             | Action::SetClipReversed { .. }
+            | Action::SetClipGroove { .. }
             | Action::SetClipSourceName { .. }
             | Action::SetClipPitchCorrection { .. }
             | Action::ClearAllMidiLearnBindings
