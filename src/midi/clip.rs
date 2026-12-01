@@ -8,6 +8,7 @@ pub struct MIDIClip {
     pub input_channel: usize,
     pub muted: bool,
     pub reversed: bool,
+    pub groove: Option<crate::groove::GrooveSettings>,
     pub grouped_clips: Vec<MIDIClip>,
 }
 
@@ -22,6 +23,7 @@ impl MIDIClip {
             input_channel: 0,
             muted: false,
             reversed: false,
+            groove: None,
             grouped_clips: Vec::new(),
         }
     }

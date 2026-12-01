@@ -620,6 +620,7 @@ impl Engine {
                     clip.input_channel = request.input_channel.min(max_lane);
                     clip.muted = request.muted;
                     clip.reversed = request.reversed;
+                    clip.groove = request.groove;
                     clip.gain_db = request.gain_db;
                     clip.peaks_file = request.peaks_file;
                     clip.fade_enabled = request.fade_enabled;
@@ -656,6 +657,7 @@ impl Engine {
                     clip.input_channel = request.input_channel.min(max_lane);
                     clip.muted = request.muted;
                     clip.reversed = request.reversed;
+                    clip.groove = request.groove;
                     track.midi.push_clip(clip);
                 }
             }
@@ -682,6 +684,7 @@ impl Engine {
         clip.input_channel = data.input_channel;
         clip.muted = data.muted;
         clip.reversed = data.reversed;
+        clip.groove = data.groove.clone();
         clip.gain_db = data.gain_db;
         clip.peaks_file = data.peaks_file.clone();
         clip.fade_enabled = data.fade_enabled;
@@ -724,6 +727,7 @@ impl Engine {
         clip.input_channel = data.input_channel;
         clip.muted = data.muted;
         clip.reversed = data.reversed;
+        clip.groove = data.groove.clone();
         clip.grouped_clips = data
             .grouped_clips
             .iter()
@@ -1084,6 +1088,32 @@ impl Engine {
                 });
             }
             Kind::MIDI => {}
+        }
+    }
+
+    pub(crate) fn set_clip_groove(
+        &self,
+        track_name: &str,
+        clip_index: usize,
+        kind: Kind,
+        groove: Option<crate::groove::GrooveSettings>,
+    ) {
+        let Some(track) = self.state.lock().tracks.get(track_name).cloned() else {
+            return;
+        };
+        let mut track = track.lock();
+        match kind {
+            Kind::Audio => {
+                track.audio.update_clip(clip_index, |clip| {
+                    clip.groove = groove;
+                });
+                track.rt.clip_groove_shifters.clear();
+            }
+            Kind::MIDI => {
+                track.midi.update_clip(clip_index, |clip| {
+                    clip.groove = groove;
+                });
+            }
         }
     }
 
@@ -2695,6 +2725,7 @@ impl Engine {
             input_channel,
             muted,
             reversed,
+            groove,
             gain_db,
             ref peaks_file,
             kind,
@@ -2727,6 +2758,7 @@ impl Engine {
             input_channel,
             muted,
             reversed,
+            groove: groove.clone(),
             gain_db,
             peaks_file: peaks_file.clone(),
             kind,
@@ -3570,6 +3602,14 @@ impl Engine {
             } => {
                 self.set_clip_reversed(track_name, clip_index, kind, reversed);
             }
+            Action::SetClipGroove {
+                ref track_name,
+                clip_index,
+                kind,
+                ref groove,
+            } => {
+                self.set_clip_groove(track_name, clip_index, kind, groove.clone());
+            }
             Action::SetClipGainDb {
                 ref track_name,
                 clip_index,
@@ -3706,6 +3746,7 @@ pub(crate) fn undo_should_record(action: &Action) -> bool {
             | Action::SetClipBounds { .. }
             | Action::SetClipMuted { .. }
             | Action::SetClipReversed { .. }
+            | Action::SetClipGroove { .. }
             | Action::SetClipSourceName { .. }
             | Action::SetClipPitchCorrection { .. }
             | Action::Connect { .. }
@@ -3973,6 +4014,7 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                             input_channel: clip.input_channel,
                             muted: clip.muted,
                             reversed: clip.reversed,
+                            groove: clip.groove.clone(),
                             gain_db: clip.gain_db,
                             peaks_file: clip.peaks_file.clone(),
                             kind: Kind::Audio,
@@ -4016,6 +4058,7 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                             input_channel: clip.input_channel,
                             muted: clip.muted,
                             reversed: clip.reversed,
+                            groove: clip.groove.clone(),
                             gain_db: 0.0,
                             peaks_file: None,
                             kind: Kind::MIDI,
@@ -4279,6 +4322,38 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                 clip_index: *clip_index,
                 kind: *kind,
                 reversed,
+            })
+        }
+
+        Action::SetClipGroove {
+            track_name,
+            clip_index,
+            kind,
+            ..
+        } => {
+            let track = state.tracks.get(track_name)?;
+            let track_lock = track.lock();
+            let groove = match kind {
+                Kind::Audio => track_lock
+                    .audio
+                    .clips()
+                    .get(*clip_index)
+                    .cloned()?
+                    .groove
+                    .clone(),
+                Kind::MIDI => track_lock
+                    .midi
+                    .clips()
+                    .get(*clip_index)
+                    .cloned()?
+                    .groove
+                    .clone(),
+            };
+            Some(Action::SetClipGroove {
+                track_name: track_name.clone(),
+                clip_index: *clip_index,
+                kind: *kind,
+                groove,
             })
         }
 
@@ -4979,6 +5054,7 @@ pub(crate) fn undo_inverse_actions(action: &Action, state: &State) -> Option<Vec
                     input_channel: clip.input_channel,
                     muted: clip.muted,
                     reversed: clip.reversed,
+                    groove: clip.groove.clone(),
                     gain_db: clip.gain_db,
                     peaks_file: clip.peaks_file.clone(),
                     kind: Kind::Audio,
@@ -5012,6 +5088,7 @@ pub(crate) fn undo_inverse_actions(action: &Action, state: &State) -> Option<Vec
                     input_channel: clip.input_channel,
                     muted: clip.muted,
                     reversed: clip.reversed,
+                    groove: clip.groove.clone(),
                     gain_db: 0.0,
                     peaks_file: None,
                     kind: Kind::MIDI,

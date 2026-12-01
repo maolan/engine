@@ -101,6 +101,15 @@ pub(crate) struct ClipPitchShifter {
     shifter: LivePitchShifter,
 }
 
+pub(crate) struct CachedClipGrooveShifter {
+    start: usize,
+    end: usize,
+    offset: usize,
+    settings: crate::groove::GrooveSettings,
+    bpm: f64,
+    shifter: crate::groove::LiveGrooveShifter,
+}
+
 #[cfg(feature = "plugins")]
 #[derive(Debug)]
 pub(crate) struct ClipPluginRuntime {
@@ -798,6 +807,7 @@ pub struct TrackRt {
     #[cfg(feature = "plugins")]
     active_clip_plugin_keys: HashSet<Arc<str>>,
     pub(crate) clip_pitch_shifters: HashMap<String, ClipPitchShifter>,
+    pub(crate) clip_groove_shifters: HashMap<String, CachedClipGrooveShifter>,
     midi_clip_cache: HashMap<String, MidiClipEvents>,
     internal_output_routes_cache: Vec<Vec<Arc<AudioIO>>>,
     audio_route_cache_dirty: bool,
@@ -873,6 +883,7 @@ impl TrackRt {
             #[cfg(feature = "plugins")]
             active_clip_plugin_keys: HashSet::new(),
             clip_pitch_shifters: HashMap::new(),
+            clip_groove_shifters: HashMap::new(),
             midi_clip_cache: HashMap::new(),
             internal_output_routes_cache: Vec::new(),
             audio_route_cache_dirty: true,
@@ -1939,6 +1950,80 @@ mod tests {
             track.rt.pending_hw_midi_out_events[1].event,
             crate::midi::io::MidiEvent::new(7, vec![0x80, 60, 64])
         );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Timestretch DSP interpretation exceeds one minute")]
+    fn audio_groove_renders_buffered_clip() {
+        let mut track = Track::new("t".to_string(), 1, 1, 0, 0, 256, 48_000.0);
+        let samples = (0..24_000)
+            .map(|index| (index as f32 * 0.01).sin())
+            .collect();
+        track.insert_audio_clip_buffer_for_test(
+            "clip.wav",
+            Arc::new(AudioClipBuffer::Buffered {
+                channels: 1,
+                samples,
+            }),
+        );
+        let mut clip = AudioClip::new("clip.wav".to_string(), 0, 12_000);
+        clip.id = "grooved".to_string();
+        clip.fade_enabled = false;
+        clip.groove = Some(crate::groove::GrooveSettings::default());
+        let mut out = Vec::new();
+        #[cfg(feature = "plugins")]
+        let mut active_clip_plugin_keys = std::collections::HashSet::new();
+
+        track
+            .render_audio_clip_segment(
+                &clip,
+                0,
+                0,
+                256,
+                #[cfg(feature = "plugins")]
+                &mut active_clip_plugin_keys,
+                &mut out,
+            )
+            .expect("first grooved block");
+        track
+            .render_audio_clip_segment(
+                &clip,
+                0,
+                256,
+                256,
+                #[cfg(feature = "plugins")]
+                &mut active_clip_plugin_keys,
+                &mut out,
+            )
+            .expect("second grooved block");
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].len(), 256);
+        assert!(out[0].iter().all(|sample| sample.is_finite()));
+        assert!(out[0].iter().any(|sample| sample.abs() > f32::EPSILON));
+    }
+
+    #[test]
+    fn midi_groove_delays_events_into_later_render_blocks() {
+        let mut track = Track::new("t".to_string(), 0, 0, 1, 1, 1024, 48_000.0);
+        track.set_disk_monitor(vec![true]);
+        let mut clip = crate::midi::clip::MIDIClip::new("clip.mid".to_string(), 0, 12_000);
+        clip.id = "grooved".to_string();
+        clip.groove = Some(crate::groove::GrooveSettings::default());
+        track.rt.midi_clip_cache.insert(
+            "clip.mid".to_string(),
+            Arc::new(vec![
+                (6_000, vec![0x90, 60, 100]),
+                (6_100, vec![0x80, 60, 64]),
+            ]),
+        );
+        let mut events = vec![Vec::new()];
+
+        track.collect_midi_clip_events_recursive(&clip, 0, &mut events, 1024, &[(8_192, 9_216, 0)]);
+
+        assert_eq!(events[0].len(), 2);
+        assert_eq!(events[0][0].frame, 568);
+        assert_eq!(events[0][1].frame, 622);
     }
 
     #[test]

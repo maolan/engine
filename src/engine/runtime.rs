@@ -770,6 +770,7 @@ impl Engine {
             | Action::SyncClipBounds { .. }
             | Action::SetClipMuted { .. }
             | Action::SetClipReversed { .. }
+            | Action::SetClipGroove { .. }
             | Action::SetClipGainDb { .. }
             | Action::SetClipPitchCorrection { .. }
             | Action::Connect { .. }

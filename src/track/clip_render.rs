@@ -756,6 +756,102 @@ impl TrackData {
         }
     }
 
+    fn render_grooved_audio_clip(
+        &mut self,
+        clip: &crate::audio::clip::AudioClip,
+        buffer: &Arc<AudioClipBuffer>,
+        clip_start: usize,
+        absolute_from: usize,
+        request_len: usize,
+        out: &mut Vec<Vec<f32>>,
+    ) -> Option<()> {
+        let settings = clip.groove.clone()?;
+        let input_count = self.audio.ins.len().max(1);
+        let channels = effective_channels_for(buffer_channel_count(buffer), input_count).min(2);
+        let key = format!("{}:{}", clip.id, clip.name);
+        let bpm = self.rt.tempo_bpm;
+        let valid = self
+            .rt
+            .clip_groove_shifters
+            .get(&key)
+            .is_some_and(|cached| {
+                cached.start == clip_start
+                    && cached.end == clip.end
+                    && cached.offset == clip.offset
+                    && cached.settings == settings
+                    && cached.bpm == bpm
+            });
+        let seed = if clip.id.is_empty() {
+            clip.name.clone()
+        } else {
+            clip.id.clone()
+        };
+        let mut cached = if valid {
+            self.rt.clip_groove_shifters.remove(&key)?
+        } else {
+            CachedClipGrooveShifter {
+                start: clip_start,
+                end: clip.end,
+                offset: clip.offset,
+                settings: settings.clone(),
+                bpm,
+                shifter: crate::groove::LiveGrooveShifter::new(
+                    crate::groove::LiveGrooveShifterConfig {
+                        sample_rate: self.sample_rate.round().max(1.0) as usize,
+                        channels,
+                        settings: settings.clone(),
+                        bpm,
+                        seed: seed.clone(),
+                        clip_start,
+                        source_offset: clip.offset,
+                    },
+                    absolute_from,
+                )
+                .ok()?,
+            }
+        };
+        let mut window = std::mem::take(&mut self.rt.clip_window_scratch);
+        let mut bytes = std::mem::take(&mut self.rt.clip_window_bytes);
+        let mut window_interleaved = std::mem::take(&mut self.rt.clip_window_interleaved);
+        let rendered =
+            cached
+                .shifter
+                .render(absolute_from, request_len, |start, channel, samples| {
+                    let source_channels = clip_sample_window(
+                        buffer,
+                        start,
+                        samples.len(),
+                        &mut window,
+                        &mut bytes,
+                        &mut window_interleaved,
+                    )
+                    .unwrap_or(1);
+                    let source_channel = if source_channels == 1 { 0 } else { channel };
+                    samples.fill(0.0);
+                    if let Some(plane) = window.get(source_channel) {
+                        samples.copy_from_slice(plane);
+                    }
+                });
+        self.rt.clip_window_scratch = window;
+        self.rt.clip_window_bytes = bytes;
+        self.rt.clip_window_interleaved = window_interleaved;
+        match rendered {
+            Ok(rendered) => {
+                reset_channel_buffers(out, input_count, request_len);
+                for (channel, block) in out.iter_mut().enumerate().take(channels) {
+                    let source_channel = if channels == 1 { 0 } else { channel };
+                    block.copy_from_slice(&rendered[source_channel][..request_len]);
+                }
+                self.rt.clip_groove_shifters.insert(key, cached);
+                Some(())
+            }
+            Err(error) => {
+                tracing::warn!("Groove rendering failed for '{}': {error}", clip.name);
+                None
+            }
+        }
+    }
+
     pub(crate) fn render_audio_clip_segment(
         &mut self,
         clip: &crate::audio::clip::AudioClip,
@@ -988,6 +1084,36 @@ impl TrackData {
                 )
             {
                 *input_blocks = processed;
+            }
+            return Some(());
+        }
+
+        if clip.groove.is_some()
+            && !clip.reversed
+            && self
+                .render_grooved_audio_clip(
+                    clip,
+                    &buffer,
+                    clip_start,
+                    absolute_from,
+                    request_len,
+                    out,
+                )
+                .is_some()
+        {
+            if clip.gain_db != 0.0 {
+                let gain = 10.0f32.powf(clip.gain_db / 20.0);
+                for channel in &mut *out {
+                    crate::simd::mul_inplace(channel, gain);
+                }
+            }
+            Self::apply_audio_clip_fades(clip, clip_start, clip_len, absolute_from, out);
+            #[cfg(feature = "plugins")]
+            if has_clip_plugins
+                && let Ok(processed) =
+                    self.process_clip_plugin_runtime_segment(clip, out, absolute_from, request_len)
+            {
+                *out = processed;
             }
             return Some(());
         }
@@ -1274,6 +1400,33 @@ impl TrackData {
                 )
             };
             for (source_sample, data) in events.iter() {
+                if let Some(groove) = clip.groove.as_ref().filter(|_| !clip.reversed) {
+                    let local_sample = source_sample.saturating_sub(clip.offset);
+                    if local_sample >= clip_len {
+                        continue;
+                    }
+                    let source_absolute = clip_start.saturating_add(local_sample);
+                    let grid_samples = groove.grid_samples(self.sample_rate, self.rt.tempo_bpm);
+                    let voice = data.get(1).copied().unwrap_or(0);
+                    let absolute_sample =
+                        groove.map_midi_sample(source_absolute, grid_samples, &clip.id, voice);
+                    if absolute_sample < from || absolute_sample >= to {
+                        continue;
+                    }
+                    let mut data = data.clone();
+                    if data.len() >= 3 && data[0] & 0xf0 == 0x90 && data[2] > 0 {
+                        let scale = groove.midi_velocity_scale(*source_sample, grid_samples);
+                        data[2] = (f32::from(data[2]) * scale).round().clamp(1.0, 127.0) as u8;
+                    }
+                    let frame_idx =
+                        out_offset.saturating_add(absolute_sample.saturating_sub(*segment_start));
+                    if frame_idx < frames {
+                        input_events[input_lane].extend(
+                            self.allocate_mpe_event(MidiEvent::new(frame_idx as u32, data)),
+                        );
+                    }
+                    continue;
+                }
                 if *source_sample < source_from {
                     continue;
                 }
