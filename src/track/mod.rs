@@ -997,6 +997,10 @@ pub struct TrackData {
     pub phase_inverted: AtomicBool,
     pub soloed: AtomicBool,
     pub is_master: AtomicBool,
+    /// Set by the offline bounce worker: read seekable (engine-rate PCM) clips
+    /// by random access (blocking disk read) instead of the real-time rings,
+    /// so a bounce never silence-fills on a producer underrun.
+    pub offline_random_access: AtomicBool,
     input_monitor: ArcSwap<Vec<bool>>,
     disk_monitor: ArcSwap<Vec<bool>>,
     midi_input_monitor: ArcSwap<Vec<bool>>,

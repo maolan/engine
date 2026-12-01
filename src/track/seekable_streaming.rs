@@ -775,6 +775,46 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn offline_random_access_is_exact_from_the_first_block_at_a_clip_offset() {
+        use crate::track::Track;
+
+        let (path, source) = tone_wav("maolan_seekstream_offline", 48_000, 1.0, 440.0);
+        let mut track = Track::new("t".to_string(), 2, 2, 0, 0, 256, 48_000.0);
+        track.set_input_monitor(vec![false; 2]);
+        track.set_disk_monitor(vec![true; 2]);
+        let mut clip = crate::audio::clip::AudioClip::new(
+            path.to_string_lossy().into_owned(),
+            0,
+            48_000 * 240,
+        );
+        clip.id = "clip-1".to_string();
+        clip.fade_enabled = false;
+        clip.offset = 1_000;
+        track.audio.push_clip(clip);
+        track
+            .offline_random_access
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+
+        // No waiting for the producer thread: an offline render must read
+        // exactly the requested frames, starting at the clip offset, on the
+        // very first block, where the real-time rings would still be priming.
+        for cycle in 0..4 {
+            track.rt.transport_sample = cycle * 256;
+            track.process();
+            let out = track.last_audio_outputs();
+            let expected = &source[1_000 + cycle * 256..1_000 + (cycle + 1) * 256];
+            for (&actual, &want) in out[0].iter().zip(expected) {
+                assert!(
+                    (actual - want).abs() < 1.0e-6,
+                    "block {cycle} is not frame-exact at the clip offset"
+                );
+            }
+        }
+        std::fs::remove_file(&path).expect("remove temporary test file");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
     fn seekable_stream_wakes_after_full_ring_is_consumed() {
         let (path, source) = tone_wav("maolan_seekstream_full_ring", 48_000, 0.5, 440.0);
         let buffer = SeekableStreamingClipBuffer::start(&path, 48_000, 16, 1).unwrap();
