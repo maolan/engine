@@ -58,7 +58,6 @@ impl GrooveBase {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GrooveSettings {
     pub base: GrooveBase,
-    pub swing_percent: f32,
     pub template: Option<Box<GrooveTemplate>>,
     pub quantize: f32,
     pub timing: f32,
@@ -70,7 +69,6 @@ impl Default for GrooveSettings {
     fn default() -> Self {
         Self {
             base: GrooveBase::Sixteenth,
-            swing_percent: 73.0,
             template: None,
             quantize: 0.0,
             timing: 100.0,
@@ -100,7 +98,6 @@ impl GrooveSettings {
             timing: parsed.timing,
             random: parsed.random,
             velocity: parsed.velocity,
-            ..Self::default()
         })
     }
 
@@ -138,20 +135,11 @@ impl GrooveSettings {
     }
 
     pub fn offset_at_grid(&self, grid_index: i64, grid_samples: f64, seed: &str) -> f64 {
-        let timing = self.template_note_at_grid(grid_index).map_or_else(
-            || {
-                if self.template.is_none() && grid_index.rem_euclid(2) == 1 {
-                    ((self.swing_percent.clamp(50.0, 99.0) - 50.0) * 2.0) as f64 / 100.0
-                } else {
-                    0.0
-                }
-            },
-            |note| {
-                let ideal = (note.time_beats * self.base.divisions_per_beat()).round()
-                    / self.base.divisions_per_beat();
-                (note.time_beats - ideal) * self.base.divisions_per_beat()
-            },
-        );
+        let timing = self.template_note_at_grid(grid_index).map_or(0.0, |note| {
+            let ideal = (note.time_beats * self.base.divisions_per_beat()).round()
+                / self.base.divisions_per_beat();
+            (note.time_beats - ideal) * self.base.divisions_per_beat()
+        });
         let random = Self::random_at_grid(grid_index, seed) * 0.05 * Self::unit(self.random);
         grid_samples * (timing * Self::unit(self.timing) + random)
     }
@@ -400,29 +388,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn swing_16ths_73_delays_alternate_grid_positions() {
+    fn no_template_produces_straight_timing() {
         let groove = GrooveSettings::default();
         assert_eq!(groove.offset_at_grid(0, 6_000.0, "clip"), 0.0);
-        assert_eq!(groove.offset_at_grid(1, 6_000.0, "clip"), 2_760.0);
+        assert_eq!(groove.offset_at_grid(1, 6_000.0, "clip"), 0.0);
         assert_eq!(groove.offset_at_grid(2, 6_000.0, "clip"), 0.0);
-        assert_eq!(groove.tempo_at_grid(0, 6_000.0, "clip"), 6_000.0 / 8_760.0);
-        assert_eq!(groove.tempo_at_grid(1, 6_000.0, "clip"), 6_000.0 / 3_240.0);
+        assert_eq!(groove.tempo_at_grid(0, 6_000.0, "clip"), 1.0);
+        assert_eq!(groove.tempo_at_grid(1, 6_000.0, "clip"), 1.0);
     }
 
     #[test]
     fn zero_random_is_repeatable_and_quantize_zero_preserves_straight_notes() {
         let groove = GrooveSettings::default();
         assert_eq!(groove.map_midi_sample(12_000, 6_000.0, "clip", 0), 12_000);
-        assert_eq!(groove.map_midi_sample(6_000, 6_000.0, "clip", 0), 8_760);
+        assert_eq!(groove.map_midi_sample(6_000, 6_000.0, "clip", 0), 6_000);
     }
 
     #[test]
-    fn quantize_is_applied_before_swing() {
+    fn quantize_snaps_notes_to_the_grid_before_groove_mapping() {
         let groove = GrooveSettings {
             quantize: 100.0,
             ..GrooveSettings::default()
         };
-        assert_eq!(groove.map_midi_sample(5_900, 6_000.0, "clip", 0), 8_760);
+        assert_eq!(groove.map_midi_sample(5_900, 6_000.0, "clip", 0), 6_000);
     }
 
     #[test]

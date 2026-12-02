@@ -628,6 +628,7 @@ impl Engine {
             | Action::SetSessionPath(_)
             | Action::SessionArmMidiLearn { .. }
             | Action::TrackSetSessionSlot { .. }
+            | Action::TrackSetSessionSlotGroove { .. }
             | Action::TrackSetSessionSlotPlayEnabled { .. }
             | Action::TrackSetSessionSlotStopEnabled { .. } => {
                 if self.handle_session_request(a.clone()).await {

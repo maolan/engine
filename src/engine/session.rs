@@ -1030,6 +1030,7 @@ impl Engine {
                     scene_index,
                     SessionSlot {
                         clip_id: id.clone(),
+                        groove: None,
                         play_enabled,
                         stop_enabled,
                     },
@@ -1041,6 +1042,32 @@ impl Engine {
         }
         track.rt.prune_session_clip_pool();
 
+        false
+    }
+
+    pub(crate) async fn handle_track_set_session_slot_groove(&mut self, a: Action) -> bool {
+        let Action::TrackSetSessionSlotGroove {
+            ref track_name,
+            scene_index,
+            ref groove,
+        } = a
+        else {
+            return false;
+        };
+        let track = match self.track_handle_or_err(track_name) {
+            Ok(track) => track,
+            Err(e) => {
+                self.notify_clients(Err(e)).await;
+                return true;
+            }
+        };
+        let mut track = track.lock();
+        if let Some(slot) = track.rt.session_slots.get_mut(&scene_index)
+            && !slot.clip_id.is_empty()
+        {
+            slot.groove = groove.clone();
+            track.rt.clip_groove_shifters.clear();
+        }
         false
     }
 
@@ -1068,6 +1095,7 @@ impl Engine {
             .entry(scene_index)
             .or_insert_with(|| SessionSlot {
                 clip_id: String::new(),
+                groove: None,
                 play_enabled: false,
                 stop_enabled: false,
             })
@@ -1100,6 +1128,7 @@ impl Engine {
             .entry(scene_index)
             .or_insert_with(|| SessionSlot {
                 clip_id: String::new(),
+                groove: None,
                 play_enabled: false,
                 stop_enabled: false,
             })
@@ -1150,6 +1179,11 @@ impl Engine {
                     return true;
                 }
             }
+            Action::TrackSetSessionSlotGroove { .. } => {
+                if self.handle_track_set_session_slot_groove(a.clone()).await {
+                    return true;
+                }
+            }
             Action::TrackSetSessionSlotPlayEnabled { .. } => {
                 if self
                     .handle_track_set_session_slot_play_enabled(a.clone())
@@ -1178,6 +1212,7 @@ pub(crate) fn undo_should_record(action: &Action) -> bool {
     matches!(
         action,
         Action::TrackSetSessionSlot { .. }
+            | Action::TrackSetSessionSlotGroove { .. }
             | Action::TrackSetSessionSlotPlayEnabled { .. }
             | Action::TrackSetSessionSlotStopEnabled { .. }
     )
@@ -1202,6 +1237,24 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                     .session_slots
                     .get(scene_index)
                     .map(|slot| slot.clip_id.clone()),
+            })
+        }
+
+        Action::TrackSetSessionSlotGroove {
+            track_name,
+            scene_index,
+            groove: _,
+        } => {
+            let track = state.tracks.get(track_name)?;
+            let track_lock = track.lock();
+            Some(Action::TrackSetSessionSlotGroove {
+                track_name: track_name.clone(),
+                scene_index: *scene_index,
+                groove: track_lock
+                    .rt
+                    .session_slots
+                    .get(scene_index)
+                    .and_then(|slot| slot.groove.clone()),
             })
         }
 

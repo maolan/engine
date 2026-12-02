@@ -1617,6 +1617,11 @@ mod undo_consistency {
                 scene_index: 0,
                 clip_id: Some("clip".to_string()),
             },
+            Action::TrackSetSessionSlotGroove {
+                track_name: "t1".to_string(),
+                scene_index: 0,
+                groove: Some(crate::groove::GrooveSettings::default()),
+            },
             Action::TrackSetSessionSlotPlayEnabled {
                 track_name: "t1".to_string(),
                 scene_index: 0,
@@ -2124,6 +2129,7 @@ mod undo_consistency {
             | Action::SetSessionMidiLearnBinding { .. }
             | Action::TrackSetFrozen { .. }
             | Action::TrackSetSessionSlot { .. }
+            | Action::TrackSetSessionSlotGroove { .. }
             | Action::TrackSetSessionSlotPlayEnabled { .. }
             | Action::TrackSetSessionSlotStopEnabled { .. }
             | Action::TrackSetFolder { .. }

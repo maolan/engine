@@ -1762,6 +1762,72 @@ mod tests {
         ignore = "Tokio runtime uses Windows IOCP, which Miri does not support"
     )]
     #[tokio::test]
+    async fn copied_clip_inherits_groove_and_plugins_but_groove_edits_are_instance_scoped() {
+        let (mut engine, _client_rx) = make_engine_with_client();
+        let track = Track::new("track".to_string(), 1, 1, 0, 0, 64, 48_000.0);
+        let mut clip = AudioClip::new("audio/clip.wav".to_string(), 0, 48_000);
+        clip.id = "shared-id".to_string();
+        clip.groove = Some(crate::groove::GrooveSettings::default());
+        clip.plugin_graph_json = Some(serde_json::json!({
+            "plugins": [{"format": "CLAP", "uri": "example.clap"}],
+            "connections": []
+        }));
+        let expected_groove = clip.groove.clone();
+        let expected_plugins = clip.plugin_graph_json.clone();
+        track.audio.push_clip(clip);
+        insert_track(&mut engine, track);
+
+        engine
+            .handle_request(Action::ClipMove {
+                kind: Kind::Audio,
+                from: crate::message::ClipMoveFrom {
+                    track_name: "track".to_string(),
+                    clip_index: 0,
+                },
+                to: crate::message::ClipMoveTo {
+                    track_name: "track".to_string(),
+                    sample_offset: 48_000,
+                    input_channel: 0,
+                },
+                copy: true,
+            })
+            .await;
+
+        {
+            let state = engine.state.lock();
+            let track = state.tracks.get("track").expect("track exists").lock();
+            let clips = track.audio.clips();
+            assert_eq!(clips.len(), 2);
+            assert_eq!(clips[0].id, clips[1].id);
+            assert_eq!(clips[1].groove, expected_groove);
+            assert_eq!(clips[1].plugin_graph_json, expected_plugins);
+        }
+
+        engine
+            .handle_request(Action::SetClipGroove {
+                track_name: "track".to_string(),
+                clip_index: 1,
+                kind: Kind::Audio,
+                groove: None,
+            })
+            .await;
+
+        let state = engine.state.lock();
+        let track = state.tracks.get("track").expect("track exists").lock();
+        let clips = track.audio.clips();
+        assert_eq!(clips[0].groove, expected_groove);
+        assert_eq!(clips[1].groove, None);
+    }
+
+    #[cfg_attr(
+        all(miri, any(target_os = "freebsd", target_os = "macos")),
+        ignore = "Tokio runtime uses kqueue, which Miri does not support on FreeBSD or macOS"
+    )]
+    #[cfg_attr(
+        all(miri, target_os = "windows"),
+        ignore = "Tokio runtime uses Windows IOCP, which Miri does not support"
+    )]
+    #[tokio::test]
     async fn undo_restores_original_clip_bounds_after_stretch_style_group() {
         let (mut engine, _client_rx) = make_engine_with_client();
         let track = Track::new("track".to_string(), 1, 1, 0, 0, 64, 48_000.0);

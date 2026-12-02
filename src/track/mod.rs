@@ -52,6 +52,8 @@ type MidiClipEvents = Arc<Vec<(usize, Vec<u8>)>>;
 pub struct SessionSlot {
     /// Identifier of the clip assigned to this slot.
     pub clip_id: String,
+    /// Groove applied only when this slot plays the referenced clip.
+    pub groove: Option<crate::groove::GrooveSettings>,
     /// Whether this slot takes part in scene launches.
     pub play_enabled: bool,
     /// Whether this slot stops the track on scene launches. When neither
@@ -64,6 +66,7 @@ impl SessionSlot {
     pub fn new(clip_id: String) -> Self {
         Self {
             clip_id,
+            groove: None,
             play_enabled: true,
             stop_enabled: false,
         }
@@ -2009,7 +2012,20 @@ mod tests {
         track.set_disk_monitor(vec![true]);
         let mut clip = crate::midi::clip::MIDIClip::new("clip.mid".to_string(), 0, 12_000);
         clip.id = "grooved".to_string();
-        clip.groove = Some(crate::groove::GrooveSettings::default());
+        clip.groove = Some(crate::groove::GrooveSettings {
+            template: Some(Box::new(crate::groove::GrooveTemplate {
+                name: "Test".to_string(),
+                length_beats: 1.0,
+                notes: [0.0, 0.36, 0.5, 0.75]
+                    .into_iter()
+                    .map(|time_beats| crate::groove::GrooveNote {
+                        time_beats,
+                        velocity: 100.0,
+                    })
+                    .collect(),
+            })),
+            ..crate::groove::GrooveSettings::default()
+        });
         track.rt.midi_clip_cache.insert(
             "clip.mid".to_string(),
             Arc::new(vec![
@@ -2022,8 +2038,8 @@ mod tests {
         track.collect_midi_clip_events_recursive(&clip, 0, &mut events, 1024, &[(8_192, 9_216, 0)]);
 
         assert_eq!(events[0].len(), 2);
-        assert_eq!(events[0][0].frame, 568);
-        assert_eq!(events[0][1].frame, 622);
+        assert_eq!(events[0][0].frame, 448);
+        assert_eq!(events[0][1].frame, 504);
     }
 
     #[test]
@@ -3071,6 +3087,65 @@ mod tests {
                 .iter()
                 .any(|e| e.event.data == vec![0x90, 60, 100])
         );
+    }
+
+    #[test]
+    fn session_slots_override_source_groove_independently() {
+        let groove = crate::groove::GrooveSettings {
+            template: Some(Box::new(crate::groove::GrooveTemplate {
+                name: "Test".to_string(),
+                length_beats: 1.0,
+                notes: [0.0, 0.36, 0.5, 0.75]
+                    .into_iter()
+                    .map(|time_beats| crate::groove::GrooveNote {
+                        time_beats,
+                        velocity: 100.0,
+                    })
+                    .collect(),
+            })),
+            ..crate::groove::GrooveSettings::default()
+        };
+        let make_track = |scene_index, play_position_samples, slot_groove| {
+            let mut track = Track::new("t".to_string(), 0, 0, 1, 1, 1024, 48_000.0);
+            let mut clip = crate::midi::clip::MIDIClip::new("clip.mid".to_string(), 0, 12_000);
+            clip.id = "shared-id".to_string();
+            clip.groove = Some(groove.clone());
+            track.midi.push_clip(clip);
+            track.rt.midi_clip_cache.insert(
+                "clip.mid".to_string(),
+                Arc::new(vec![(6_000, vec![0x90, 60, 100])]),
+            );
+            let mut slot = super::SessionSlot::new("shared-id".to_string());
+            slot.groove = slot_groove;
+            track.rt.session_slots.insert(scene_index, slot);
+            track
+                .rt
+                .playing_session_clips
+                .push(super::PlayingSessionClip {
+                    scene_index,
+                    clip_id: "shared-id".to_string(),
+                    kind: Kind::MIDI,
+                    play_position_samples,
+                    elapsed_samples: play_position_samples,
+                    loop_enabled: false,
+                    loop_start_samples: 0,
+                    loop_end_samples: 0,
+                    stop_at_sample: None,
+                    active_midi_notes: std::collections::HashSet::new(),
+                });
+            track
+        };
+
+        let mut straight = make_track(0, 6_000, None);
+        let mut straight_events = vec![Vec::new()];
+        straight.mix_session_midi_into_inputs(&mut straight_events, 64);
+        assert_eq!(straight_events[0][0].frame, 0);
+        assert!(straight.midi.clips()[0].groove.is_some());
+
+        let mut grooved = make_track(1, 8_192, Some(groove.clone()));
+        let mut grooved_events = vec![Vec::new()];
+        grooved.mix_session_midi_into_inputs(&mut grooved_events, 1024);
+        assert_eq!(grooved_events[0][0].frame, 448);
     }
 
     #[test]
