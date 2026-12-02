@@ -236,7 +236,7 @@ impl TrackData {
                 continue;
             }
             let clip_id = self.rt.playing_session_clips[i].clip_id.clone();
-            let arrangement_clip = match self
+            let mut arrangement_clip = match self
                 .audio
                 .clips()
                 .iter()
@@ -255,6 +255,11 @@ impl TrackData {
                     continue;
                 }
             };
+            std::sync::Arc::make_mut(&mut arrangement_clip).groove = self
+                .rt
+                .session_slots
+                .get(&self.rt.playing_session_clips[i].scene_index)
+                .and_then(|slot| slot.groove.clone());
             let clip_length = arrangement_clip.end.saturating_sub(arrangement_clip.start);
             if clip_length == 0 {
                 remove_indices.push(i);
@@ -393,7 +398,7 @@ impl TrackData {
                 continue;
             }
             let clip_id = self.rt.playing_session_clips[i].clip_id.clone();
-            let arrangement_clip = match self
+            let mut arrangement_clip = match self
                 .midi
                 .clips()
                 .iter()
@@ -412,6 +417,11 @@ impl TrackData {
                     continue;
                 }
             };
+            std::sync::Arc::make_mut(&mut arrangement_clip).groove = self
+                .rt
+                .session_slots
+                .get(&self.rt.playing_session_clips[i].scene_index)
+                .and_then(|slot| slot.groove.clone());
             let clip_length = arrangement_clip.end.saturating_sub(arrangement_clip.start);
             if clip_length == 0 {
                 remove_indices.push(i);
@@ -470,19 +480,49 @@ impl TrackData {
                 let content_end = content_start.saturating_add(segment_len);
 
                 for (source_sample, data) in events.iter() {
-                    if *source_sample < content_start {
+                    let (target_sample, data) = if let Some(groove) = arrangement_clip
+                        .groove
+                        .as_ref()
+                        .filter(|_| !arrangement_clip.reversed)
+                    {
+                        let local_sample = source_sample.saturating_sub(arrangement_clip.offset);
+                        if local_sample >= clip_length {
+                            continue;
+                        }
+                        let grid_samples = groove.grid_samples(self.sample_rate, self.rt.tempo_bpm);
+                        let voice = data.get(1).copied().unwrap_or(0);
+                        let target_sample =
+                            arrangement_clip
+                                .offset
+                                .saturating_add(groove.map_midi_sample(
+                                    local_sample,
+                                    grid_samples,
+                                    &arrangement_clip.id,
+                                    voice,
+                                ));
+                        let mut data = data.clone();
+                        if data.len() >= 3 && data[0] & 0xf0 == 0x90 && data[2] > 0 {
+                            let scale = groove.midi_velocity_scale(*source_sample, grid_samples);
+                            data[2] = (f32::from(data[2]) * scale).round().clamp(1.0, 127.0) as u8;
+                        }
+                        (target_sample, data)
+                    } else {
+                        (*source_sample, data.clone())
+                    };
+                    if target_sample < content_start {
                         continue;
                     }
-                    if *source_sample >= content_end {
-                        break;
+                    if target_sample >= content_end {
+                        if arrangement_clip.groove.is_none() {
+                            break;
+                        }
+                        continue;
                     }
-                    let frame = out_offset + (source_sample - content_start);
+                    let frame = out_offset + (target_sample - content_start);
                     if frame >= frames {
                         continue;
                     }
-                    for allocated in
-                        self.allocate_mpe_event(MidiEvent::new(frame as u32, data.clone()))
-                    {
+                    for allocated in self.allocate_mpe_event(MidiEvent::new(frame as u32, data)) {
                         let data = allocated.data.clone();
                         input_events[input_lane].push(allocated);
                         if let Some(&status) = data.first() {

@@ -1380,6 +1380,11 @@ pub enum Action {
         scene_index: usize,
         clip_id: Option<String>,
     },
+    TrackSetSessionSlotGroove {
+        track_name: String,
+        scene_index: usize,
+        groove: Option<crate::groove::GrooveSettings>,
+    },
     TrackSetSessionSlotPlayEnabled {
         track_name: String,
         scene_index: usize,

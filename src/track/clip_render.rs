@@ -768,7 +768,7 @@ impl TrackData {
         let settings = clip.groove.clone()?;
         let input_count = self.audio.ins.len().max(1);
         let channels = effective_channels_for(buffer_channel_count(buffer), input_count).min(2);
-        let key = format!("{}:{}", clip.id, clip.name);
+        let key = format!("{}:{}:{clip_start}", clip.id, clip.name);
         let bpm = self.rt.tempo_bpm;
         let valid = self
             .rt
