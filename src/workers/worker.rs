@@ -15,6 +15,32 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{Receiver, Sender};
 
+/// Switches the tracks an offline render reads to random-access clip reads
+/// for as long as it lives, and back to the real-time streaming rings when
+/// dropped, whichever way the render ends (finished, canceled or failed).
+struct OfflineClipReads<'a>(&'a [TrackHandle]);
+
+impl<'a> OfflineClipReads<'a> {
+    fn new(tracks: &'a [TrackHandle]) -> Self {
+        for track in tracks {
+            track
+                .offline_random_access
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Self(tracks)
+    }
+}
+
+impl Drop for OfflineClipReads<'_> {
+    fn drop(&mut self) {
+        for track in self.0 {
+            track
+                .offline_random_access
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 pub(crate) struct NodeJobResult {
     pub(crate) worker_id: usize,
     pub(crate) epoch: u64,
@@ -285,7 +311,29 @@ impl Worker {
         track.set_balance(original_balance);
     }
 
+    /// Run an offline bounce, then return the worker to the pool. `Ready` is
+    /// sent only after the render has returned, so everything it held (the
+    /// tracks' random-access clip reads in particular) is released before the
+    /// engine can start a queued render on another worker.
     async fn process_offline_bounce(&self, job: OfflineBounceWork) {
+        self.render_offline_bounce(job).await;
+        self.return_to_pool().await;
+    }
+
+    /// Like `process_offline_bounce`, for a stems render.
+    async fn process_offline_stems_bounce(&self, job: OfflineStemsBounceWork) {
+        self.render_offline_stems_bounce(job).await;
+        self.return_to_pool().await;
+    }
+
+    async fn return_to_pool(&self) {
+        crate::report_error(
+            self.tx.send(Message::Ready(self.id)).await,
+            "Failed to return offline bounce worker",
+        );
+    }
+
+    async fn render_offline_bounce(&self, job: OfflineBounceWork) {
         let track_handle = job.state.tracks.get(&job.track_name).cloned();
         let Some(target_track) = track_handle else {
             crate::report_error(
@@ -295,10 +343,6 @@ impl Worker {
                     })
                     .await,
                 "Failed to report missing offline bounce track",
-            );
-            crate::report_error(
-                self.tx.send(Message::Ready(self.id)).await,
-                "Failed to return offline bounce worker",
             );
             return;
         };
@@ -354,6 +398,7 @@ impl Worker {
             selected_tracks = render_tracks.len(),
             "Selected offline render dependencies"
         );
+        let _clip_reads = OfflineClipReads::new(&render_tracks);
         let offline_render = crate::offline_render::OfflineRender::new(&render_plan, &render_nodes);
         let render_plan = Arc::new(basedrop::Owned::new(&plan_collector.handle(), render_plan));
 
@@ -387,10 +432,6 @@ impl Worker {
                         })
                         .await,
                     "Failed to report canceled offline bounce",
-                );
-                crate::report_error(
-                    self.tx.send(Message::Ready(self.id)).await,
-                    "Failed to return offline bounce worker",
                 );
                 return;
             }
@@ -481,10 +522,6 @@ impl Worker {
                     .await,
                 "Failed to report offline bounce write error",
             );
-            crate::report_error(
-                self.tx.send(Message::Ready(self.id)).await,
-                "Failed to return offline bounce worker",
-            );
             return;
         }
 
@@ -508,17 +545,13 @@ impl Worker {
                 .await,
             "Failed to report completed offline bounce",
         );
-        crate::report_error(
-            self.tx.send(Message::Ready(self.id)).await,
-            "Failed to return offline bounce worker",
-        );
     }
 
     /// Render several tracks' outputs in a single offline pass, capturing
     /// every stem per block the way realtime playback renders all tracks at
     /// once. Each stem streams 32-bit float WAV to its own file, so memory
     /// stays bounded by one block per stem regardless of session length.
-    async fn process_offline_stems_bounce(&self, job: OfflineStemsBounceWork) {
+    async fn render_offline_stems_bounce(&self, job: OfflineStemsBounceWork) {
         // Resolve every target before creating files so a bad name fails
         // the whole job without leaving partial output behind.
         let mut targets: Vec<(&OfflineBounceStem, TrackHandle, usize, u32)> =
@@ -532,10 +565,6 @@ impl Worker {
                         })
                         .await,
                     "Failed to report missing offline stems bounce track",
-                );
-                crate::report_error(
-                    self.tx.send(Message::Ready(self.id)).await,
-                    "Failed to return offline bounce worker",
                 );
                 return;
             };
@@ -556,10 +585,6 @@ impl Worker {
                     })
                     .await,
                 "Failed to report empty offline stems bounce",
-            );
-            crate::report_error(
-                self.tx.send(Message::Ready(self.id)).await,
-                "Failed to return offline bounce worker",
             );
             return;
         }
@@ -637,10 +662,6 @@ impl Worker {
                                 .await,
                             "Failed to report offline stems bounce create error",
                         );
-                        crate::report_error(
-                            self.tx.send(Message::Ready(self.id)).await,
-                            "Failed to return offline bounce worker",
-                        );
                         return;
                     }
                 }
@@ -688,6 +709,7 @@ impl Worker {
             selected_tracks = render_tracks.len(),
             "Selected offline stems render dependencies"
         );
+        let _clip_reads = OfflineClipReads::new(&render_tracks);
         let offline_render = crate::offline_render::OfflineRender::new(&render_plan, &render_nodes);
         let render_plan = Arc::new(basedrop::Owned::new(&plan_collector.handle(), render_plan));
 
@@ -759,10 +781,6 @@ impl Worker {
                         })
                         .await,
                     "Failed to report canceled offline stems bounce",
-                );
-                crate::report_error(
-                    self.tx.send(Message::Ready(self.id)).await,
-                    "Failed to return offline bounce worker",
                 );
                 return;
             }
@@ -868,10 +886,6 @@ impl Worker {
                         .await,
                     "Failed to report offline stems bounce write error",
                 );
-                crate::report_error(
-                    self.tx.send(Message::Ready(self.id)).await,
-                    "Failed to return offline bounce worker",
-                );
                 return;
             }
 
@@ -968,10 +982,6 @@ impl Worker {
                     .await,
                 "Failed to report offline stems bounce finalize error",
             );
-            crate::report_error(
-                self.tx.send(Message::Ready(self.id)).await,
-                "Failed to return offline bounce worker",
-            );
             return;
         }
         restore(&restore_faders);
@@ -983,10 +993,6 @@ impl Worker {
                 })
                 .await,
             "Failed to report completed offline stems bounce",
-        );
-        crate::report_error(
-            self.tx.send(Message::Ready(self.id)).await,
-            "Failed to return offline bounce worker",
         );
     }
 
@@ -1792,6 +1798,12 @@ mod tests {
         let track = state_guard.tracks.get("track").expect("track").lock();
         assert_eq!(track.level(), -9.0);
         assert_eq!(track.balance(), -0.3);
+        assert!(
+            !track
+                .offline_random_access
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "a canceled bounce must hand the track back to real-time clip reads"
+        );
     }
 
     #[cfg_attr(
@@ -1863,6 +1875,74 @@ mod tests {
         let track = state_guard.tracks.get("track").expect("track").lock();
         assert_eq!(track.level(), -4.0);
         assert_eq!(track.balance(), 0.25);
+    }
+
+    #[cfg(feature = "audio")]
+    #[cfg_attr(
+        all(miri, any(target_os = "freebsd", target_os = "macos")),
+        ignore = "Tokio runtime uses kqueue, which Miri does not support on FreeBSD or macOS"
+    )]
+    #[cfg_attr(
+        all(miri, target_os = "windows"),
+        ignore = "Tokio runtime uses Windows IOCP, which Miri does not support"
+    )]
+    #[cfg_attr(
+        all(
+            miri,
+            not(any(target_os = "freebsd", target_os = "windows", target_os = "macos"))
+        ),
+        ignore = "Offline bounce test uses statx and unlink, which Miri isolation does not support"
+    )]
+    #[tokio::test]
+    async fn offline_render_releases_clip_reads_before_the_worker_is_returned() {
+        // The engine starts a queued render as soon as it sees `Ready`, maybe
+        // on another worker and over the same tracks, so the render must have
+        // handed its tracks back to real-time clip reads before `Ready` goes
+        // out: the render itself never sends it.
+        let (_rx_unused_tx, rx_unused) = channel(1);
+        let (tx, mut out_rx) = channel(16);
+        let worker = Worker {
+            id: 9,
+            rx: rx_unused,
+            tx,
+            realtime_priority: 0,
+        };
+        let state = make_state_with_track(Track::new("track".to_string(), 1, 1, 0, 0, 4, 48_000.0));
+        let output = unique_temp_wav("ready_boundary");
+        let job = OfflineBounceWork {
+            state: Arc::new(state.lock().snapshot()),
+            track_name: "track".to_string(),
+            output_path: output.to_string_lossy().to_string(),
+            start_sample: 0,
+            length_samples: 8,
+            tempo_bpm: 120.0,
+            tsig_num: 4,
+            tsig_denom: 4,
+            automation_lanes: vec![],
+            cancel: Arc::new(AtomicBool::new(false)),
+            apply_fader: false,
+        };
+
+        worker.render_offline_bounce(job).await;
+        while let Ok(message) = out_rx.try_recv() {
+            assert!(
+                !matches!(message, Message::Ready(_)),
+                "the render returned the worker itself"
+            );
+        }
+        assert!(
+            !state
+                .lock()
+                .tracks
+                .get("track")
+                .expect("track")
+                .offline_random_access
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "clip reads still random-access when the worker would be returned"
+        );
+        worker.return_to_pool().await;
+        assert!(matches!(out_rx.try_recv(), Ok(Message::Ready(9))));
+        std::fs::remove_file(&output).expect("remove temp wav");
     }
 
     #[cfg(feature = "audio")]
@@ -1959,6 +2039,12 @@ mod tests {
         assert_eq!(track.level(), -3.0);
         assert_eq!(track.balance(), 0.4);
         assert!(!track.muted());
+        assert!(
+            !track
+                .offline_random_access
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "a finished bounce must hand the track back to real-time clip reads"
+        );
     }
 
     /// Read the interleaved f32 payload of a float WAV written by
