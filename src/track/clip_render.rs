@@ -1434,6 +1434,11 @@ impl TrackData {
                 let boundary_note_off =
                     at_clip_end && *source_sample == source_to && Self::is_midi_note_off(data);
                 if *source_sample >= source_to && !boundary_note_off {
+                    // Other events at the trim edge can precede a note-off
+                    // with the same timestamp in the source file.
+                    if at_clip_end && *source_sample == source_to {
+                        continue;
+                    }
                     break;
                 }
                 let local_sample = source_sample.saturating_sub(clip.offset);
@@ -1520,7 +1525,7 @@ impl TrackData {
                 0x90 => {
                     if data.get(2).copied().unwrap_or(0) == 0 {
                         active.remove(&(channel, note));
-                    } else {
+                    } else if *sample < source_end {
                         active.insert((channel, note));
                     }
                 }
@@ -1973,12 +1978,12 @@ impl TrackData {
         // Reusable render target for all clips this cycle; restored to
         // `self.rt` at the end of the loop.
         let mut clip_scratch = std::mem::take(&mut self.rt.clip_render_scratch);
-        for clip in self.audio.clips().iter() {
-            if clip.muted {
-                tracing::debug!("mix_clip_audio_into_inputs clip '{}' muted", clip.name);
-                continue;
-            }
-            for (segment_start, segment_end, out_offset) in &segments {
+        let clips = self.audio.playback_clips();
+        for (segment_start, segment_end, out_offset) in &segments {
+            for clip in clips.iter() {
+                if clip.muted {
+                    continue;
+                }
                 let clip_start = clip.start;
                 // `end` is an absolute timeline position (writers store
                 // `start + length`), not a length.
@@ -2112,8 +2117,17 @@ impl TrackData {
         }
         let mut segments = std::mem::take(&mut self.rt.cycle_segments_scratch);
         self.cycle_segments_into(frames, &mut segments);
-        for clip in self.midi.clips().iter() {
-            self.collect_midi_clip_events_recursive(clip, 0, input_events, frames, &segments);
+        let clips = self.midi.playback_clips();
+        for segment in &segments {
+            for clip in clips.iter() {
+                self.collect_midi_clip_events_recursive(
+                    clip,
+                    0,
+                    input_events,
+                    frames,
+                    std::slice::from_ref(segment),
+                );
+            }
         }
         for events in input_events.iter_mut() {
             *events = self.allocate_mpe_events(std::mem::take(events));

@@ -1255,7 +1255,7 @@ mod tests {
     #[cfg(feature = "plugins")]
     use crate::message::PluginGraphNode;
     use crate::midi::clip::MIDIClip;
-    use crate::midi::io::MIDIIO;
+    use crate::midi::io::{MIDIIO, MidiEvent};
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -3462,6 +3462,40 @@ mod tests {
                 .iter()
                 .all(|&s| s.abs() < 1e-6),
             "clip audio must stop at the clip end, not play the whole file"
+        );
+    }
+
+    #[test]
+    fn moved_trimmed_clip_releases_note_before_adjacent_clip_retriggers_it() {
+        let mut track = Track::new("t".to_string(), 0, 0, 1, 1, 8, 48_000.0);
+        track.set_midi_disk_monitor(vec![true]);
+        track
+            .midi
+            .push_clip(MIDIClip::new("next.mid".into(), 4, 16));
+        track
+            .midi
+            .push_clip(MIDIClip::new("moved.mid".into(), 0, 4));
+        track
+            .rt
+            .midi_clip_cache
+            .insert("next.mid".into(), Arc::new(vec![(0, vec![0x90, 60, 100])]));
+        track.rt.midi_clip_cache.insert(
+            "moved.mid".into(),
+            Arc::new(vec![
+                (0, vec![0x90, 60, 100]),
+                (4, vec![0x90, 62, 100]),
+                (12, vec![0x80, 60, 64]),
+            ]),
+        );
+        let mut lanes = vec![Vec::new()];
+        track.mix_clip_midi_into_inputs(&mut lanes, 8);
+        assert_eq!(
+            lanes[0],
+            [
+                MidiEvent::new(0, vec![0x90, 60, 100]),
+                MidiEvent::new(4, vec![0x80, 60, 64]),
+                MidiEvent::new(4, vec![0x90, 60, 100]),
+            ]
         );
     }
 

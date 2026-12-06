@@ -711,6 +711,33 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn adjacent_trimmed_clips_read_shared_stream_in_timeline_order() {
+        use crate::audio::clip::AudioClip;
+        use crate::track::{AudioClipBuffer, Track};
+
+        let (path, samples) = tone_wav("maolan_adjacent_trim", 48_000, 0.5, 440.0);
+        let stream = SeekableStreamingClipBuffer::start(&path, 48_000, 16, 1).unwrap();
+        assert_eq!(wait_for_frames(&stream, 16, Duration::from_secs(5)), 16);
+        let mut track = Track::new("t".into(), 1, 1, 0, 0, 16, 48_000.0);
+        track.set_disk_monitor(vec![true]);
+        track.insert_audio_clip_buffer_for_test(
+            "source.wav",
+            Arc::new(AudioClipBuffer::SeekableStreaming(Arc::new(stream))),
+        );
+        let mut next = AudioClip::new("source.wav".into(), 5, 16);
+        next.offset = 5;
+        next.fade_enabled = false;
+        let mut moved = AudioClip::new("source.wav".into(), 0, 5);
+        moved.fade_enabled = false;
+        track.audio.set_clips(vec![next, moved]);
+        let mut out = [0.0; 16];
+        track.mix_clip_audio_into_input_buffers(&mut [&mut out]);
+        assert!(out.iter().zip(&samples).all(|(a, b)| (a - b).abs() < 1e-6));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
     fn seekable_stream_exact_first_samples_and_audible_through_track() {
         use crate::track::Track;
 
