@@ -1,4 +1,5 @@
 use super::{clip::AudioClip, io::AudioIO};
+use crate::clip_list::ClipList;
 use arc_swap::ArcSwap;
 use std::sync::{
     Arc,
@@ -7,7 +8,7 @@ use std::sync::{
 
 #[derive(Debug)]
 pub struct AudioTrack {
-    clips: ArcSwap<Vec<Arc<AudioClip>>>,
+    clips: ArcSwap<ClipList<AudioClip>>,
     pub ins: Vec<Arc<AudioIO>>,
     pub outs: Vec<Arc<AudioIO>>,
     finished: AtomicBool,
@@ -18,7 +19,7 @@ pub struct AudioTrack {
 impl Clone for AudioTrack {
     fn clone(&self) -> Self {
         Self {
-            clips: ArcSwap::from(self.clips()),
+            clips: ArcSwap::from(self.clips.load_full()),
             ins: self.ins.clone(),
             outs: self.outs.clone(),
             finished: AtomicBool::new(self.finished()),
@@ -31,7 +32,9 @@ impl Clone for AudioTrack {
 impl AudioTrack {
     pub fn new(ins_count: usize, outs_count: usize, buffer_size: usize) -> Self {
         let mut ret = Self {
-            clips: ArcSwap::from_pointee(Vec::new()),
+            clips: ArcSwap::from_pointee(ClipList::new(Arc::default(), |clip: &Arc<AudioClip>| {
+                clip.start
+            })),
             ins: Vec::with_capacity(ins_count),
             outs: Vec::with_capacity(outs_count),
             finished: AtomicBool::new(false),
@@ -52,18 +55,26 @@ impl AudioTrack {
     }
 
     pub fn clips(&self) -> Arc<Vec<Arc<AudioClip>>> {
-        self.clips.load_full()
+        self.clips.load().indexed.clone()
+    }
+
+    pub(crate) fn playback_clips(&self) -> Arc<Vec<Arc<AudioClip>>> {
+        self.clips.load().playback.clone()
+    }
+
+    fn store_clips(&self, clips: Arc<Vec<Arc<AudioClip>>>) {
+        self.clips
+            .store(Arc::new(ClipList::new(clips, |clip| clip.start)));
     }
 
     pub fn set_clips(&self, clips: Vec<AudioClip>) {
-        self.clips
-            .store(Arc::new(clips.into_iter().map(Arc::new).collect()));
+        self.store_clips(Arc::new(clips.into_iter().map(Arc::new).collect()));
     }
 
     pub fn push_clip(&self, clip: AudioClip) {
         let mut clips = self.clips();
         Arc::make_mut(&mut clips).push(Arc::new(clip));
-        self.clips.store(clips);
+        self.store_clips(clips);
     }
 
     pub fn remove_clip(&self, index: usize) -> Option<Arc<AudioClip>> {
@@ -74,7 +85,7 @@ impl AudioTrack {
             None
         };
         if removed.is_some() {
-            self.clips.store(clips);
+            self.store_clips(clips);
         }
         removed
     }
@@ -83,7 +94,7 @@ impl AudioTrack {
         let mut clips = self.clips();
         let clip = Arc::make_mut(&mut clips).get_mut(index)?;
         let ret = f(Arc::make_mut(clip));
-        self.clips.store(clips);
+        self.store_clips(clips);
         Some(ret)
     }
 

@@ -1,6 +1,7 @@
 mod audio;
 #[cfg(feature = "audio")]
 pub mod audio_codec;
+mod clip_list;
 pub mod preferences;
 pub mod wav_stream;
 #[cfg(target_os = "linux")]

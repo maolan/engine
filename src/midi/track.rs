@@ -1,10 +1,11 @@
 use super::{clip::MIDIClip, io::MIDIIO};
+use crate::clip_list::ClipList;
 use arc_swap::ArcSwap;
 use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct MIDITrack {
-    clips: ArcSwap<Vec<Arc<MIDIClip>>>,
+    clips: ArcSwap<ClipList<MIDIClip>>,
     pub ins: Vec<Arc<MIDIIO>>,
     pub outs: Vec<Arc<MIDIIO>>,
 }
@@ -12,7 +13,9 @@ pub struct MIDITrack {
 impl MIDITrack {
     pub fn new(ins: usize, outs: usize) -> Self {
         let mut ret = Self {
-            clips: ArcSwap::from_pointee(Vec::new()),
+            clips: ArcSwap::from_pointee(ClipList::new(Arc::default(), |clip: &Arc<MIDIClip>| {
+                clip.start
+            })),
             ins: vec![],
             outs: vec![],
         };
@@ -27,18 +30,26 @@ impl MIDITrack {
     }
 
     pub fn clips(&self) -> Arc<Vec<Arc<MIDIClip>>> {
-        self.clips.load_full()
+        self.clips.load().indexed.clone()
+    }
+
+    pub(crate) fn playback_clips(&self) -> Arc<Vec<Arc<MIDIClip>>> {
+        self.clips.load().playback.clone()
+    }
+
+    fn store_clips(&self, clips: Arc<Vec<Arc<MIDIClip>>>) {
+        self.clips
+            .store(Arc::new(ClipList::new(clips, |clip| clip.start)));
     }
 
     pub fn set_clips(&self, clips: Vec<MIDIClip>) {
-        self.clips
-            .store(Arc::new(clips.into_iter().map(Arc::new).collect()));
+        self.store_clips(Arc::new(clips.into_iter().map(Arc::new).collect()));
     }
 
     pub fn push_clip(&self, clip: MIDIClip) {
         let mut clips = self.clips();
         Arc::make_mut(&mut clips).push(Arc::new(clip));
-        self.clips.store(clips);
+        self.store_clips(clips);
     }
 
     pub fn remove_clip(&self, index: usize) -> Option<Arc<MIDIClip>> {
@@ -49,7 +60,7 @@ impl MIDITrack {
             None
         };
         if removed.is_some() {
-            self.clips.store(clips);
+            self.store_clips(clips);
         }
         removed
     }
@@ -58,7 +69,7 @@ impl MIDITrack {
         let mut clips = self.clips();
         let clip = Arc::make_mut(&mut clips).get_mut(index)?;
         let ret = f(Arc::make_mut(clip));
-        self.clips.store(clips);
+        self.store_clips(clips);
         Some(ret)
     }
 
