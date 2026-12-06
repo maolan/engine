@@ -1045,6 +1045,36 @@ mod tests {
     }
 
     #[test]
+    fn move_to_empty_track_can_be_undone() {
+        let source = Track::new("src".into(), 1, 1, 0, 0, 64, 48_000.0);
+        source
+            .audio
+            .push_clip(AudioClip::new("clip.wav".into(), 20, 40));
+        let mut state = make_state_with_track(source);
+        let dest = Track::new("dst".into(), 1, 1, 0, 0, 64, 48_000.0);
+        state.tracks.insert(dest.name.clone(), Arc::new(dest));
+        let actions = create_inverse_actions(
+            &Action::ClipMove {
+                kind: Kind::Audio,
+                from: ClipMoveFrom {
+                    track_name: "src".into(),
+                    clip_index: 0,
+                },
+                to: ClipMoveTo {
+                    track_name: "dst".into(),
+                    sample_offset: 80,
+                    input_channel: 0,
+                },
+                copy: false,
+            },
+            &state,
+        )
+        .expect("undo for first clip on destination");
+        assert!(matches!(&actions[0], Action::ClipMove { from, to, .. }
+            if from.track_name == "dst" && from.clip_index == 0 && to.track_name == "src" && to.sample_offset == 20));
+    }
+
+    #[test]
     fn create_inverse_action_for_same_track_clip_move_reverses_last_destination_clip() {
         let track = Track::new("t".to_string(), 1, 1, 0, 0, 64, 48_000.0);
         let mut original = AudioClip::new("clip.wav".to_string(), 20, 40);
