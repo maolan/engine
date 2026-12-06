@@ -4186,18 +4186,8 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                 let dest_track = state.tracks.get(&to.track_name)?;
                 let dest_lock = dest_track.lock();
                 let dest_len = match kind {
-                    Kind::Audio => {
-                        if dest_lock.audio.clips().is_empty() {
-                            return None;
-                        }
-                        dest_lock.audio.clips().len()
-                    }
-                    Kind::MIDI => {
-                        if dest_lock.midi.clips().is_empty() {
-                            return None;
-                        }
-                        dest_lock.midi.clips().len()
-                    }
+                    Kind::Audio => dest_lock.audio.clips().len(),
+                    Kind::MIDI => dest_lock.midi.clips().len(),
                 };
                 let moved_clip_index = if from.track_name == to.track_name {
                     dest_len.saturating_sub(1)
