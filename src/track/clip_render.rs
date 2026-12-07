@@ -96,6 +96,41 @@ fn clip_sample_window(
 }
 
 impl TrackData {
+    /// Offline renders of seekable (engine-rate PCM) clips only: fill
+    /// `clip_render_stream_scratch` with exactly `len` frames from
+    /// `source_from` by a blocking random-access read (`clip_sample_window`),
+    /// instead of popping the real-time rings, which silence-fill whenever the
+    /// producer thread falls behind.
+    fn read_clip_window_offline(
+        &mut self,
+        buffer: &AudioClipBuffer,
+        source_from: usize,
+        len: usize,
+        channels: usize,
+    ) {
+        let mut window = std::mem::take(&mut self.rt.clip_window_scratch);
+        let mut bytes = std::mem::take(&mut self.rt.clip_window_bytes);
+        let mut interleaved = std::mem::take(&mut self.rt.clip_window_interleaved);
+        let read = clip_sample_window(
+            buffer,
+            source_from,
+            len,
+            &mut window,
+            &mut bytes,
+            &mut interleaved,
+        );
+        self.rt.clip_window_bytes = bytes;
+        self.rt.clip_window_interleaved = interleaved;
+        let blocks = &mut self.rt.clip_render_stream_scratch;
+        reset_channel_buffers(blocks, channels, len);
+        if read.is_some() {
+            for (dst, src) in blocks.iter_mut().zip(&window) {
+                dst.copy_from_slice(&src[..len]);
+            }
+        }
+        self.rt.clip_window_scratch = window;
+    }
+
     /// Decoding strategy for an audio clip file.
     #[cfg(feature = "audio")]
     pub(crate) fn choose_clip_strategy(
@@ -1214,6 +1249,9 @@ impl TrackData {
                 let input_count = self.audio.ins.len().max(1);
                 let local_start = absolute_from.saturating_sub(clip_start);
                 let source_from = clip.offset.saturating_add(local_start);
+                // Offline renders keep the rings here: a random-access read of
+                // a compressed file re-decodes it from the start on every call
+                // and returns frames at the file's own rate, not the engine's.
                 let stream_blocks = &mut self.rt.clip_render_stream_scratch;
                 reset_channel_buffers(stream_blocks, clip_channels, request_len);
                 stream.read_frames(source_from, request_len, stream_blocks);
@@ -1234,9 +1272,17 @@ impl TrackData {
                 let input_count = self.audio.ins.len().max(1);
                 let local_start = absolute_from.saturating_sub(clip_start);
                 let source_from = clip.offset.saturating_add(local_start);
+                if self
+                    .offline_random_access
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.read_clip_window_offline(&buffer, source_from, request_len, clip_channels);
+                } else {
+                    let stream_blocks = &mut self.rt.clip_render_stream_scratch;
+                    reset_channel_buffers(stream_blocks, clip_channels, request_len);
+                    stream.read_frames(source_from, request_len, stream_blocks);
+                }
                 let stream_blocks = &mut self.rt.clip_render_stream_scratch;
-                reset_channel_buffers(stream_blocks, clip_channels, request_len);
-                stream.read_frames(source_from, request_len, stream_blocks);
                 reset_channel_buffers(out, input_count, request_len);
                 for (in_channel, block) in out.iter_mut().enumerate() {
                     let source_channel = if clip_channels == 1 {
