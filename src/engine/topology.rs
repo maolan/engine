@@ -1557,9 +1557,9 @@ impl Engine {
             .await;
             return;
         }
-        let maybe_hw = self
-            .hw_driver_info
-            .map(|info| (info.cycle_samples, info.sample_rate as f64));
+        // Hardware driver or JACK runtime, whichever is open.
+        let cycle = self.current_cycle_samples();
+        let maybe_hw = (cycle > 0).then(|| (cycle, self.sample_rate()));
 
         if let Some((chsamples, sample_rate)) = maybe_hw {
             let track = if folder {
