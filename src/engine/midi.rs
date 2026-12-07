@@ -671,7 +671,9 @@ impl Engine {
         events.extend(passthrough_events);
         events.sort_by_key(|(sample, _)| *sample);
         Self::write_midi_file(&clip_path, sample_rate.max(1.0) as u32, &events)?;
-        track_handle.lock().invalidate_midi_clip_cache(&clip_name);
+        let mut track = track_handle.lock();
+        track.invalidate_midi_clip_cache(&clip_name);
+        track.preload_midi_clip_cache();
         Ok(())
     }
 
@@ -3248,5 +3250,82 @@ mod tests {
         );
 
         std::fs::remove_file(&path).expect("remove temporary test file");
+    }
+
+    #[cfg(feature = "midi")]
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn midi_edit_reloads_clip_for_playback() {
+        let sample_rate = 48_000;
+        let path = PathBuf::from(format!(
+            "{}/maolan_midi_edit_playback_{}.mid",
+            std::env::temp_dir().display(),
+            std::process::id()
+        ));
+        Engine::write_midi_file(
+            &path,
+            sample_rate,
+            &[(0, vec![0x90, 36, 100]), (480, vec![0x80, 36, 64])],
+        )
+        .expect("write midi file");
+
+        let (engine_tx, engine_rx) = tokio::sync::mpsc::channel(16);
+        let mut engine = Engine::new(engine_rx, engine_tx);
+        let track = Arc::new(crate::track::Track::new(
+            "Drums".to_string(),
+            0,
+            0,
+            1,
+            1,
+            8,
+            f64::from(sample_rate),
+        ));
+        track.lock().set_disk_monitor(vec![true]);
+        track
+            .lock()
+            .midi
+            .push_clip(crate::midi::clip::MIDIClip::new(
+                path.to_string_lossy().into_owned(),
+                0,
+                960,
+            ));
+        engine
+            .state()
+            .lock()
+            .tracks
+            .insert("Drums".to_string(), track.clone());
+        track.lock().preload_midi_clip_cache();
+
+        engine
+            .apply_midi_edit_action(&Action::InsertMidiNotes {
+                track_name: "Drums".to_string(),
+                clip_index: 0,
+                notes: vec![(
+                    1,
+                    crate::message::MidiNoteData {
+                        start_sample: 0,
+                        length_samples: 480,
+                        pitch: 38,
+                        velocity: 100,
+                        channel: 0,
+                        mpe: Default::default(),
+                    },
+                )],
+            })
+            .expect("insert midi note");
+
+        let events = {
+            let mut track = track.lock();
+            track.process();
+            track.take_hw_midi_out_events()
+        };
+        std::fs::remove_file(&path).expect("remove temporary test file");
+
+        let note_ons: Vec<u8> = events
+            .iter()
+            .filter(|event| event.event.data.first() == Some(&0x90))
+            .filter_map(|event| event.event.data.get(1).copied())
+            .collect();
+        assert_eq!(note_ons, vec![36, 38]);
     }
 }
