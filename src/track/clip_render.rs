@@ -54,11 +54,10 @@ fn effective_channels_for(buffer_channels: usize, input_count: usize) -> usize {
     }
 }
 
-/// Read exactly `len` frames per channel starting at source frame `start`
-/// from any clip buffer, silence-padded past EOF. For the streaming
-/// variants this is a `read_window` call on the streaming buffer that never
-/// disturbs the real-time rings; for `Buffered` it slices the in-memory
-/// samples.
+/// Read exactly `len` engine-rate frames per channel starting at frame `start`
+/// from any clip buffer, silence-padded past EOF. Streaming variants use an
+/// independent reader that never disturbs the real-time rings; `Buffered`
+/// slices the in-memory samples.
 fn clip_sample_window(
     buffer: &AudioClipBuffer,
     start: usize,
@@ -96,11 +95,10 @@ fn clip_sample_window(
 }
 
 impl TrackData {
-    /// Offline renders of seekable (engine-rate PCM) clips only: fill
-    /// `clip_render_stream_scratch` with exactly `len` frames from
-    /// `source_from` by a blocking random-access read (`clip_sample_window`),
-    /// instead of popping the real-time rings, which silence-fill whenever the
-    /// producer thread falls behind.
+    /// Fill `clip_render_stream_scratch` with exactly `len` frames from
+    /// `source_from` by a blocking read (`clip_sample_window`), instead of
+    /// popping real-time rings, which silence-fill whenever a producer thread
+    /// falls behind.
     fn read_clip_window_offline(
         &mut self,
         buffer: &AudioClipBuffer,
@@ -1249,12 +1247,17 @@ impl TrackData {
                 let input_count = self.audio.ins.len().max(1);
                 let local_start = absolute_from.saturating_sub(clip_start);
                 let source_from = clip.offset.saturating_add(local_start);
-                // Offline renders keep the rings here: a random-access read of
-                // a compressed file re-decodes it from the start on every call
-                // and returns frames at the file's own rate, not the engine's.
+                if self
+                    .offline_random_access
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.read_clip_window_offline(&buffer, source_from, request_len, clip_channels);
+                } else {
+                    let stream_blocks = &mut self.rt.clip_render_stream_scratch;
+                    reset_channel_buffers(stream_blocks, clip_channels, request_len);
+                    stream.read_frames(source_from, request_len, stream_blocks);
+                }
                 let stream_blocks = &mut self.rt.clip_render_stream_scratch;
-                reset_channel_buffers(stream_blocks, clip_channels, request_len);
-                stream.read_frames(source_from, request_len, stream_blocks);
                 reset_channel_buffers(out, input_count, request_len);
                 for (in_channel, block) in out.iter_mut().enumerate() {
                     let source_channel = if clip_channels == 1 {

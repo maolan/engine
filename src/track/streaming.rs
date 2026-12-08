@@ -127,15 +127,160 @@ pub(crate) struct ProducerControl {
 }
 
 #[cfg(feature = "audio")]
+struct OfflineReader {
+    path: PathBuf,
+    engine_rate: usize,
+    source_rate: usize,
+    channels: usize,
+    decoder: Option<StreamingDecoder>,
+    resampler: Option<Async<f32>>,
+    resampler_input: Vec<f32>,
+    out_buffer: Vec<f32>,
+    pending: Vec<f32>,
+    pending_from: usize,
+    position: usize,
+    eof: bool,
+}
+
+#[cfg(feature = "audio")]
+impl OfflineReader {
+    fn new(path: &Path, engine_rate: usize, source_rate: usize, channels: usize) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            engine_rate,
+            source_rate,
+            channels: channels.max(1),
+            decoder: None,
+            resampler: None,
+            resampler_input: Vec::new(),
+            out_buffer: Vec::new(),
+            pending: Vec::new(),
+            pending_from: 0,
+            position: 0,
+            eof: false,
+        }
+    }
+
+    fn restart(&mut self) -> io::Result<()> {
+        if let Some(decoder) = &mut self.decoder {
+            decoder.reset()?;
+        } else {
+            self.decoder = Some(StreamingDecoder::new(&self.path)?);
+        }
+        self.resampler = if self.source_rate != self.engine_rate && self.source_rate > 0 {
+            Some(make_resampler(
+                self.engine_rate,
+                self.source_rate,
+                self.channels,
+            )?)
+        } else {
+            None
+        };
+        self.resampler_input = vec![0.0; DECODE_CHUNK_FRAMES.saturating_mul(self.channels)];
+        self.out_buffer = vec![
+            0.0;
+            self.resampler
+                .as_ref()
+                .map(|resampler| resampler.output_frames_max())
+                .unwrap_or(0)
+                .saturating_mul(self.channels)
+        ];
+        self.pending.clear();
+        self.pending_from = 0;
+        self.position = 0;
+        self.eof = false;
+        Ok(())
+    }
+
+    fn pending_frames(&self) -> usize {
+        self.pending.len().saturating_sub(self.pending_from) / self.channels
+    }
+
+    fn decode_pending(&mut self) -> io::Result<bool> {
+        while self.pending_frames() == 0 && !self.eof {
+            self.pending.clear();
+            self.pending_from = 0;
+            let decoder = self
+                .decoder
+                .as_mut()
+                .expect("offline reader decoder initialized");
+            if let Some(chunk) = decoder.next_chunk(DECODE_CHUNK_FRAMES)? {
+                let frames = chunk.len() / self.channels;
+                if let Some(resampler) = &mut self.resampler {
+                    let written = process_resampler_chunk(
+                        &chunk,
+                        frames,
+                        self.channels,
+                        resampler,
+                        &mut self.resampler_input,
+                        &mut self.out_buffer,
+                    )?;
+                    self.pending.extend_from_slice(
+                        &self.out_buffer[..written.saturating_mul(self.channels)],
+                    );
+                } else {
+                    self.pending = chunk;
+                }
+            } else {
+                self.eof = true;
+                if let Some(resampler) = &mut self.resampler {
+                    let silence = vec![0.0; DECODE_CHUNK_FRAMES.saturating_mul(self.channels)];
+                    let written = process_resampler_chunk(
+                        &silence,
+                        DECODE_CHUNK_FRAMES,
+                        self.channels,
+                        resampler,
+                        &mut self.resampler_input,
+                        &mut self.out_buffer,
+                    )?;
+                    self.pending.extend_from_slice(
+                        &self.out_buffer[..written.saturating_mul(self.channels)],
+                    );
+                }
+            }
+        }
+        Ok(self.pending_frames() > 0)
+    }
+
+    fn read_into(&mut self, start: usize, len: usize, window: &mut [Vec<f32>]) -> io::Result<()> {
+        if self.decoder.is_none() || start != self.position {
+            self.restart()?;
+        }
+        while self.position < start && self.decode_pending()? {
+            let skip = (start - self.position).min(self.pending_frames());
+            self.pending_from = self
+                .pending_from
+                .saturating_add(skip.saturating_mul(self.channels));
+            self.position = self.position.saturating_add(skip);
+        }
+
+        let mut filled = 0usize;
+        while filled < len && self.decode_pending()? {
+            let take = (len - filled).min(self.pending_frames());
+            for (channel, plane) in window.iter_mut().enumerate() {
+                for (i, sample) in plane.iter_mut().skip(filled).take(take).enumerate() {
+                    *sample = self.pending[self.pending_from + i * self.channels + channel];
+                }
+            }
+            self.pending_from = self
+                .pending_from
+                .saturating_add(take.saturating_mul(self.channels));
+            self.position = self.position.saturating_add(take);
+            filled = filled.saturating_add(take);
+        }
+        self.position = start.saturating_add(len);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "audio")]
 pub struct StreamingClipBuffer {
     pub channels: usize,
     pub engine_sample_rate: usize,
-    /// Total source frames reported by the container probe, if known.
+    /// Container-reported duration converted to engine-rate frames, if known.
     total_frames: Option<u64>,
-    /// Source file path; used by `read_window` to open an independent
-    /// decoder without disturbing the real-time rings.
     #[cfg(feature = "audio")]
-    path: PathBuf,
+    offline_reader: Mutex<OfflineReader>,
     rings: Vec<Mutex<Consumer<f32>>>,
     underruns: AtomicUsize,
     control: ProducerControl,
@@ -232,11 +377,19 @@ impl StreamingClipBuffer {
                     release_producer_slot();
                     io::Error::other(format!("Failed to spawn streaming producer: {e}"))
                 })?;
+            let total_frames = info.frames.map(|frames| {
+                (frames as f64 * engine_rate as f64 / source_rate.max(1) as f64).round() as u64
+            });
             Ok(Self {
                 channels,
                 engine_sample_rate: engine_rate,
-                total_frames: info.frames,
-                path: path.to_path_buf(),
+                total_frames,
+                offline_reader: Mutex::new(OfflineReader::new(
+                    path,
+                    engine_rate,
+                    source_rate,
+                    channels,
+                )),
                 rings,
                 underruns: AtomicUsize::new(0),
                 control,
@@ -261,20 +414,19 @@ impl StreamingClipBuffer {
         self.underruns.load(Ordering::Relaxed)
     }
 
-    /// Total decoded frames in the source file, if the container probe
+    /// Total decoded frames at the engine sample rate, if the container probe
     /// reported a duration.
     pub fn total_frames(&self) -> Option<u64> {
         self.total_frames
     }
 
     /// Random access read for offline features (pitch correction, reversed
-    /// playback): returns exactly `len` frames per channel starting at
-    /// source frame `start`, silence-padded past EOF.
+    /// playback): returns exactly `len` engine-rate frames per channel starting
+    /// at engine frame `start`, silence-padded past EOF.
     ///
-    /// This runs on the calling thread with an independent incremental
-    /// decoder (decode-and-discard up to `start`, then read `len` frames)
-    /// and never touches the SPSC rings, so the real-time read position and
-    /// the producer are undisturbed.
+    /// This runs on the calling thread with an independent persistent decoder
+    /// and resampler, and never touches the SPSC rings. Sequential reads resume
+    /// at the last decoded position; only a position jump resets the decoder.
     #[cfg(all(test, feature = "audio"))]
     pub fn read_window(&self, start: usize, len: usize) -> io::Result<Vec<Vec<f32>>> {
         let mut window = Vec::new();
@@ -306,30 +458,11 @@ impl StreamingClipBuffer {
             if len == 0 {
                 return Ok(());
             }
-            let mut decoder = StreamingDecoder::new(&self.path)?;
-            let mut position = 0usize;
-            let mut filled = 0usize;
-            while filled < len {
-                let Some(chunk) = decoder.next_chunk(DECODE_CHUNK_FRAMES)? else {
-                    break;
-                };
-                let frames = chunk.len() / channels;
-                if position + frames <= start {
-                    // Whole chunk lands before the window; discard it.
-                    position += frames;
-                    continue;
-                }
-                let chunk_from = start.saturating_sub(position);
-                let take = (frames - chunk_from).min(len - filled);
-                for (channel, plane) in window.iter_mut().enumerate() {
-                    for i in 0..take {
-                        plane[filled + i] = chunk[(chunk_from + i) * channels + channel];
-                    }
-                }
-                filled += take;
-                position += frames;
-            }
-            Ok(())
+            let mut reader = self
+                .offline_reader
+                .lock()
+                .map_err(|_| io::Error::other("Offline audio reader lock poisoned"))?;
+            reader.read_into(start, len, window)
         }
     }
 
@@ -615,6 +748,36 @@ fn run_producer(
     }
 }
 
+#[cfg(feature = "audio")]
+fn process_resampler_chunk(
+    chunk: &[f32],
+    frames: usize,
+    channels: usize,
+    resampler: &mut Async<f32>,
+    resampler_input: &mut [f32],
+    out_buffer: &mut [f32],
+) -> io::Result<usize> {
+    let full_input = frames >= resampler.input_frames_next();
+    resampler_input[..chunk.len()].copy_from_slice(chunk);
+    let input = InterleavedSlice::new(resampler_input, channels, frames)
+        .map_err(|e| io::Error::other(format!("Streaming resampler input adapter failed: {e}")))?;
+    let capacity = out_buffer.len() / channels.max(1);
+    let mut output = InterleavedSlice::new_mut(out_buffer, channels, capacity)
+        .map_err(|e| io::Error::other(format!("Streaming resampler output adapter failed: {e}")))?;
+    // A short final chunk (or the silent EOF flush) is signalled via
+    // `partial_len`; the resampler treats the rest of the input as
+    // silence and still produces a full output chunk.
+    let indexing = if full_input {
+        None
+    } else {
+        Some(Indexing::new().partial_len(frames))
+    };
+    resampler
+        .process_into_buffer(&input, &mut output, indexing.as_ref())
+        .map(|(_, written)| written)
+        .map_err(|e| io::Error::other(format!("Streaming resample failed: {e}")))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "audio")]
 fn push_chunk(
@@ -623,41 +786,22 @@ fn push_chunk(
     channels: usize,
     resampler: &mut Option<Async<f32>>,
     resampler_input: &mut [f32],
-    out_buffer: &mut Vec<f32>,
+    out_buffer: &mut [f32],
     pending: &mut Option<(Vec<f32>, usize)>,
 ) {
     if let Some(resampler) = resampler {
-        let full_input = frames >= resampler.input_frames_next();
-        resampler_input[..chunk.len()].copy_from_slice(&chunk);
-        let input = match InterleavedSlice::new(resampler_input, channels, frames) {
-            Ok(input) => input,
-            Err(e) => {
-                tracing::warn!("Streaming resampler input adapter failed: {e}");
-                return;
-            }
-        };
-        let capacity = out_buffer.len() / channels.max(1);
-        let mut output =
-            match InterleavedSlice::new_mut(out_buffer.as_mut_slice(), channels, capacity) {
-                Ok(output) => output,
-                Err(e) => {
-                    tracing::warn!("Streaming resampler output adapter failed: {e}");
-                    return;
-                }
-            };
-        // A short final chunk (or the silent EOF flush) is signalled via
-        // `partial_len`; the resampler treats the rest of the input as
-        // silence and still produces a full output chunk.
-        let indexing = if full_input {
-            None
-        } else {
-            Some(Indexing::new().partial_len(frames))
-        };
-        match resampler.process_into_buffer(&input, &mut output, indexing.as_ref()) {
-            Ok((_, written)) => {
+        match process_resampler_chunk(
+            &chunk,
+            frames,
+            channels,
+            resampler,
+            resampler_input,
+            out_buffer,
+        ) {
+            Ok(written) => {
                 *pending = Some((out_buffer[..written * channels].to_vec(), written));
             }
-            Err(e) => tracing::warn!("Streaming resample failed: {e}"),
+            Err(e) => tracing::warn!("{e}"),
         }
     } else {
         *pending = Some((chunk, frames));
@@ -938,6 +1082,88 @@ mod tests {
             "expected silence past EOF"
         );
         std::fs::remove_file(&path).expect("remove temporary test file");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn streaming_offline_reader_resamples_sequential_reads_and_seeks() {
+        let path = tone_flac("maolan_stream_offline_rate", 44_100, 1.0, 440.0);
+        let buffer =
+            StreamingClipBuffer::start(&path, 48_000, 64, 4).expect("start streaming buffer");
+        assert_eq!(buffer.total_frames(), Some(48_000));
+
+        let mut samples = Vec::with_capacity(48_000);
+        for start in (0..48_000).step_by(257) {
+            let len = (48_000 - start).min(257);
+            let window = buffer.read_window(start, len).expect("sequential window");
+            samples.extend_from_slice(&window[0]);
+        }
+        assert_eq!(samples.len(), 48_000);
+
+        let body = &samples[4_800..43_200];
+        let rms =
+            (body.iter().map(|sample| sample * sample).sum::<f32>() / body.len() as f32).sqrt();
+        assert!(rms > 0.2, "resampled tone is too quiet: RMS={rms}");
+        let crossings = body
+            .windows(2)
+            .filter(|pair| pair[0].is_sign_negative() != pair[1].is_sign_negative())
+            .count();
+        let frequency = crossings as f32 * 48_000.0 / (2.0 * body.len() as f32);
+        assert!(
+            (frequency - 440.0).abs() < 2.0,
+            "offline reader returned the wrong sample rate: {frequency} Hz"
+        );
+
+        let restarted = buffer.read_window(0, 1_024).expect("restart window");
+        for (actual, expected) in restarted[0].iter().zip(&samples) {
+            assert!((actual - expected).abs() < 1.0e-6);
+        }
+        std::fs::remove_file(&path).expect("remove temporary test file");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn streaming_offline_track_render_does_not_use_realtime_rings() {
+        use crate::audio::clip::AudioClip;
+        use crate::track::{AudioClipBuffer, Track};
+
+        let path = stereo_tone_flac("maolan_stream_offline_rings", 44_100, 0.2, 440.0);
+        let stream = Arc::new(
+            StreamingClipBuffer::start(&path, 48_000, 256, 2).expect("start streaming buffer"),
+        );
+        stream.control.stop.store(true, Ordering::Release);
+        std::thread::sleep(Duration::from_millis(100));
+        for ring in &stream.rings {
+            let mut consumer = ring.lock().expect("ring lock");
+            while consumer.pop().is_ok() {}
+        }
+
+        let clip_name = path.to_string_lossy().into_owned();
+        let mut track = Track::new("t".to_string(), 2, 2, 0, 0, 256, 48_000.0);
+        track.set_input_monitor(vec![false; 2]);
+        track.set_disk_monitor(vec![true; 2]);
+        let mut clip = AudioClip::new(clip_name.clone(), 0, 9_600);
+        clip.id = "clip-1".to_string();
+        clip.fade_enabled = false;
+        track.audio.push_clip(clip);
+        track.insert_audio_clip_buffer_for_test(
+            &clip_name,
+            Arc::new(AudioClipBuffer::Streaming(stream)),
+        );
+        track.offline_random_access.store(true, Ordering::Relaxed);
+        track.rt.transport_sample = 0;
+        track.process();
+
+        let peak = track
+            .last_audio_outputs()
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        std::fs::remove_file(&path).expect("remove temporary test file");
+        assert!(
+            peak > 0.01,
+            "offline render depended on empty real-time rings (peak {peak})"
+        );
     }
 
     #[test]
