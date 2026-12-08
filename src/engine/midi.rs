@@ -1990,15 +1990,17 @@ impl Engine {
                 if let Some(track) = self.state_snapshot.load_full().tracks.get(track_name) {
                     let status = if on { 0x90 } else { 0x80 };
                     let event = MidiEvent::new(0, vec![status, note.min(127), velocity.min(127)]);
-                    if self.transport.playing {
-                        track.lock().push_hw_midi_events(&[event]);
-                    } else if !self
-                        .send_hw_midi_note_while_stopped(track_name, &event)
-                        .await
+                    if (self.transport.playing
+                        || !self
+                            .send_hw_midi_note_while_stopped(track_name, &event)
+                            .await)
+                        && track
+                            .hardware_midi_input()
+                            .push((0, std::time::Instant::now(), event))
+                            .is_err()
                     {
-                        // No hardware route to deliver to directly; keep the
-                        // event in the track input for the next cycle.
-                        track.lock().push_hw_midi_events(&[event]);
+                        self.notify_clients(Err("MIDI audition input queue is full".into()))
+                            .await;
                     }
                 }
             }
