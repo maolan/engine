@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{Receiver, Sender};
 
-/// Switches the tracks an offline render reads to random-access clip reads
+/// Switches the tracks an offline render reads to independent clip readers
 /// for as long as it lives, and back to the real-time streaming rings when
 /// dropped, whichever way the render ends (finished, canceled or failed).
 struct OfflineClipReads<'a>(&'a [TrackHandle]);
@@ -2044,6 +2044,105 @@ mod tests {
                 .offline_random_access
                 .load(std::sync::atomic::Ordering::Relaxed),
             "a finished bounce must hand the track back to real-time clip reads"
+        );
+    }
+
+    #[cfg(feature = "audio")]
+    #[cfg_attr(
+        all(miri, any(target_os = "freebsd", target_os = "macos")),
+        ignore = "Tokio runtime uses kqueue, which Miri does not support on FreeBSD or macOS"
+    )]
+    #[cfg_attr(
+        all(miri, target_os = "windows"),
+        ignore = "Tokio runtime uses Windows IOCP, which Miri does not support"
+    )]
+    #[cfg_attr(
+        all(
+            miri,
+            not(any(target_os = "freebsd", target_os = "windows", target_os = "macos"))
+        ),
+        ignore = "Offline bounce test uses statx and unlink, which Miri isolation does not support"
+    )]
+    #[tokio::test]
+    async fn process_offline_bounce_reads_foreign_rate_compressed_clip() {
+        use crate::audio::clip::AudioClip;
+        use crate::audio_codec::{AudioDither, AudioEncodeFormat, encode_audio_to_file};
+
+        let source = unique_temp_wav("offline_flac_source").with_extension("flac");
+        let source_samples: Vec<f32> = (0..44_100)
+            .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 44_100.0).sin())
+            .collect();
+        encode_audio_to_file(
+            &source,
+            &source_samples,
+            1,
+            44_100,
+            AudioEncodeFormat::Flac(16),
+            AudioDither::None,
+        )
+        .expect("encode source flac");
+
+        let (_rx_unused_tx, rx_unused) = channel(1);
+        let (tx, mut out_rx) = channel(256);
+        let worker = Worker {
+            id: 12,
+            rx: rx_unused,
+            tx,
+            realtime_priority: 0,
+        };
+        let track = Track::new("track".to_string(), 1, 1, 0, 0, 256, 48_000.0);
+        let mut clip = AudioClip::new(source.to_string_lossy().into_owned(), 0, 48_000);
+        clip.fade_enabled = false;
+        track.audio.push_clip(clip);
+        let state = make_state_with_track(track);
+        let output = unique_temp_wav("offline_flac_output");
+        let job = OfflineBounceWork {
+            state: Arc::new(state.lock().snapshot()),
+            track_name: "track".to_string(),
+            output_path: output.to_string_lossy().to_string(),
+            start_sample: 0,
+            length_samples: 48_000,
+            tempo_bpm: 120.0,
+            tsig_num: 4,
+            tsig_denom: 4,
+            automation_lanes: vec![],
+            cancel: Arc::new(AtomicBool::new(false)),
+            apply_fader: false,
+        };
+
+        worker.process_offline_bounce(job).await;
+        while let Some(message) = out_rx.recv().await {
+            match message {
+                Message::OfflineBounceFinished { result: Err(error) } => panic!("{error}"),
+                Message::Ready(12) => break,
+                _ => {}
+            }
+        }
+
+        let (samples, channels, sample_rate) =
+            crate::audio_codec::decode_audio_to_f32_interleaved_sync(&output)
+                .expect("decode bounced wav");
+        std::fs::remove_file(&source).expect("remove source flac");
+        std::fs::remove_file(&output).expect("remove bounced wav");
+        assert_eq!(channels, 1);
+        assert_eq!(sample_rate, 48_000);
+        assert_eq!(samples.len(), 48_000);
+        let body = &samples[4_800..43_200];
+        let rms =
+            (body.iter().map(|sample| sample * sample).sum::<f32>() / body.len() as f32).sqrt();
+        assert!(rms > 0.2, "bounced tone is too quiet: RMS={rms}");
+        let crossings = body
+            .windows(2)
+            .filter(|pair| pair[0].is_sign_negative() != pair[1].is_sign_negative())
+            .count();
+        let frequency = crossings as f32 * 48_000.0 / (2.0 * body.len() as f32);
+        assert!(
+            (frequency - 440.0).abs() < 2.0,
+            "bounced clip has the wrong sample rate: {frequency} Hz"
+        );
+        assert!(
+            samples[..256].iter().any(|sample| sample.abs() > 0.01),
+            "first offline block was silent while the decoder started"
         );
     }
 
