@@ -51,7 +51,7 @@ pub struct AudioFileInfo {
 /// Probe sample rate, channel count and approximate frame count without
 /// decoding audio.
 pub fn probe_audio_file(path: &Path) -> io::Result<AudioFileInfo> {
-    let demuxer = open_oxideav_demuxer(path)?;
+    let (demuxer, _) = open_oxideav_demuxer(path)?;
     let (_, stream) = first_audio_stream(&*demuxer, path)?;
     let sample_rate = stream
         .params
@@ -90,7 +90,7 @@ pub struct AudioMetadata {
 
 /// Read container metadata tags without decoding audio.
 pub fn read_audio_metadata(path: &Path) -> io::Result<AudioMetadata> {
-    let demuxer = open_oxideav_demuxer(path)?;
+    let (demuxer, _) = open_oxideav_demuxer(path)?;
     let mut meta = AudioMetadata::default();
     for (key, value) in demuxer.metadata() {
         let value = value.trim();
@@ -113,7 +113,38 @@ pub fn read_audio_metadata(path: &Path) -> io::Result<AudioMetadata> {
     Ok(meta)
 }
 
-type OxideavStreamParts = (Box<dyn Demuxer>, Box<dyn Decoder>, u32, CodecParameters);
+const MP3_DECODER_DELAY_SAMPLES: u64 = 529;
+
+#[derive(Debug, Default)]
+struct GaplessTrim {
+    skip_samples: u64,
+    remaining_samples: Option<u64>,
+}
+
+impl GaplessTrim {
+    fn append(&mut self, samples: Vec<f32>, out: &mut Vec<f32>) {
+        let skip = self.skip_samples.min(samples.len() as u64) as usize;
+        self.skip_samples -= skip as u64;
+        let samples = &samples[skip..];
+        let count = self.remaining_samples.map_or(samples.len(), |remaining| {
+            remaining.min(samples.len() as u64) as usize
+        });
+        out.extend_from_slice(&samples[..count]);
+        if let Some(remaining) = &mut self.remaining_samples {
+            *remaining -= count as u64;
+        }
+    }
+}
+
+type Mp3GaplessInfo = (u32, i64);
+type OpenedDemuxer = (Box<dyn Demuxer>, Option<Mp3GaplessInfo>);
+type OxideavStreamParts = (
+    Box<dyn Demuxer>,
+    Box<dyn Decoder>,
+    u32,
+    CodecParameters,
+    Option<GaplessTrim>,
+);
 
 /// Incremental audio decoder: probes once, then yields decoded interleaved
 /// `f32` chunks on demand. Used by the streaming clip producer thread so the
@@ -127,12 +158,13 @@ pub struct StreamingDecoder {
     channels: usize,
     sample_rate: u32,
     pending: Vec<f32>,
+    trim: GaplessTrim,
     flushed: bool,
 }
 
 impl StreamingDecoder {
     pub fn new(path: &Path) -> io::Result<Self> {
-        let (demuxer, decoder, stream_index, params) = open_oxideav_decoder(path)?;
+        let (demuxer, decoder, stream_index, params, trim) = open_oxideav_decoder(path)?;
         let channels = params.channels.unwrap_or(1).max(1) as usize;
         let sample_rate = params.sample_rate.unwrap_or(48_000);
         Ok(Self {
@@ -144,6 +176,7 @@ impl StreamingDecoder {
             channels,
             sample_rate,
             pending: Vec::new(),
+            trim: trim.unwrap_or_default(),
             flushed: false,
         })
     }
@@ -159,12 +192,13 @@ impl StreamingDecoder {
     /// Restart decoding from the beginning of the file. Used for seeks: the
     /// caller decodes and discards frames until the target position.
     pub fn reset(&mut self) -> io::Result<()> {
-        let (demuxer, decoder, stream_index, params) = open_oxideav_decoder(&self.path)?;
+        let (demuxer, decoder, stream_index, params, trim) = open_oxideav_decoder(&self.path)?;
         self.demuxer = demuxer;
         self.decoder = decoder;
         self.stream_index = stream_index;
         self.params = params;
         self.pending.clear();
+        self.trim = trim.unwrap_or_default();
         self.flushed = false;
         Ok(())
     }
@@ -183,11 +217,21 @@ impl StreamingDecoder {
                     self.decoder
                         .send_packet(&packet)
                         .map_err(oxideav_err_to_io)?;
-                    drain_decoder_frames(&mut *self.decoder, &self.params, &mut out)?;
+                    drain_decoder_frames(
+                        &mut *self.decoder,
+                        &self.params,
+                        &mut self.trim,
+                        &mut out,
+                    )?;
                 }
                 Err(oxideav_core::Error::Eof) => {
                     self.decoder.flush().map_err(oxideav_err_to_io)?;
-                    drain_decoder_frames(&mut *self.decoder, &self.params, &mut out)?;
+                    drain_decoder_frames(
+                        &mut *self.decoder,
+                        &self.params,
+                        &mut self.trim,
+                        &mut out,
+                    )?;
                     self.flushed = true;
                 }
                 Err(e) => return Err(oxideav_err_to_io(e)),
@@ -362,7 +406,7 @@ fn oxideav_runtime() -> RuntimeContext {
     ctx
 }
 
-fn open_oxideav_demuxer(path: &Path) -> io::Result<Box<dyn Demuxer>> {
+fn open_oxideav_demuxer(path: &Path) -> io::Result<OpenedDemuxer> {
     let ctx = oxideav_runtime();
     let mut input: Box<dyn oxideav_core::ReadSeek> = Box::new(
         std::fs::File::open(path)
@@ -373,15 +417,26 @@ fn open_oxideav_demuxer(path: &Path) -> io::Result<Box<dyn Demuxer>> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
     if ext_hint.as_deref() == Some("aac") {
-        return Ok(Box::new(AdtsDemuxer::open(input)?));
+        return Ok((Box::new(AdtsDemuxer::open(input)?), None));
     }
     let container = ctx
         .containers
         .probe_input(&mut *input, ext_hint.as_deref())
         .map_err(oxideav_err_to_io)?;
-    ctx.containers
+    if container == "mp3" {
+        let demuxer = oxideav_mp3::demuxer::Mp3Demuxer::open(input).map_err(oxideav_err_to_io)?;
+        let gapless = demuxer.encoder_delay_samples().and_then(|delay| {
+            demuxer
+                .trimmed_duration_samples()
+                .map(|frames| (delay, frames))
+        });
+        return Ok((Box::new(demuxer), gapless));
+    }
+    let demuxer = ctx
+        .containers
         .open_demuxer(&container, input, &ctx.codecs)
-        .map_err(oxideav_err_to_io)
+        .map_err(oxideav_err_to_io)?;
+    Ok((demuxer, None))
 }
 
 fn first_audio_stream(demuxer: &dyn Demuxer, path: &Path) -> io::Result<(u32, StreamInfo)> {
@@ -395,7 +450,7 @@ fn first_audio_stream(demuxer: &dyn Demuxer, path: &Path) -> io::Result<(u32, St
 
 fn open_oxideav_decoder(path: &Path) -> io::Result<OxideavStreamParts> {
     let ctx = oxideav_runtime();
-    let mut demuxer = open_oxideav_demuxer(path)?;
+    let (mut demuxer, mp3_gapless) = open_oxideav_demuxer(path)?;
     let (stream_index, stream) = first_audio_stream(&*demuxer, path)?;
     let decoder = ctx
         .codecs
@@ -409,14 +464,20 @@ fn open_oxideav_decoder(path: &Path) -> io::Result<OxideavStreamParts> {
     } else {
         decoder
     };
+    let channels = u64::from(stream.params.channels.unwrap_or(1).max(1));
+    let trim = mp3_gapless.map(|(encoder_delay, trimmed_frames)| GaplessTrim {
+        skip_samples: (u64::from(encoder_delay) + MP3_DECODER_DELAY_SAMPLES) * channels,
+        remaining_samples: Some(trimmed_frames.max(0) as u64 * channels),
+    });
     demuxer.set_active_streams(std::slice::from_ref(&stream_index));
-    Ok((demuxer, decoder, stream_index, stream.params))
+    Ok((demuxer, decoder, stream_index, stream.params, trim))
 }
 
 fn decode_with_oxideav(path: &Path) -> io::Result<(Vec<f32>, usize, u32)> {
-    let (mut demuxer, mut decoder, stream_index, params) = open_oxideav_decoder(path)?;
+    let (mut demuxer, mut decoder, stream_index, params, trim) = open_oxideav_decoder(path)?;
     let channels = params.channels.unwrap_or(1).max(1) as usize;
     let sample_rate = params.sample_rate.unwrap_or(48_000);
+    let mut trim = trim.unwrap_or_default();
     let mut samples = Vec::new();
     loop {
         match demuxer.next_packet() {
@@ -425,14 +486,14 @@ fn decode_with_oxideav(path: &Path) -> io::Result<(Vec<f32>, usize, u32)> {
                     continue;
                 }
                 decoder.send_packet(&packet).map_err(oxideav_err_to_io)?;
-                drain_decoder_frames(&mut *decoder, &params, &mut samples)?;
+                drain_decoder_frames(&mut *decoder, &params, &mut trim, &mut samples)?;
             }
             Err(oxideav_core::Error::Eof) => break,
             Err(e) => return Err(oxideav_err_to_io(e)),
         }
     }
     decoder.flush().map_err(oxideav_err_to_io)?;
-    drain_decoder_frames(&mut *decoder, &params, &mut samples)?;
+    drain_decoder_frames(&mut *decoder, &params, &mut trim, &mut samples)?;
 
     if samples.is_empty() {
         return Err(io::Error::other(format!(
@@ -449,16 +510,22 @@ fn decode_with_oxideav(path: &Path) -> io::Result<(Vec<f32>, usize, u32)> {
 fn drain_decoder_frames(
     decoder: &mut dyn Decoder,
     stream_params: &CodecParameters,
+    trim: &mut GaplessTrim,
     out: &mut Vec<f32>,
 ) -> io::Result<()> {
     loop {
         let output = decoder.output_params();
         let params = output.as_ref().unwrap_or(stream_params);
-        let format = params.sample_format.unwrap_or(SampleFormat::S16);
+        let format = params
+            .sample_format
+            .unwrap_or(match decoder.codec_id().as_str() {
+                "vorbis" => oxideav_vorbis::decoder::OUTPUT_SAMPLE_FORMAT,
+                _ => SampleFormat::S16,
+            });
         let channels = params.channels.unwrap_or(1).max(1) as usize;
         match decoder.receive_frame() {
             Ok(Frame::Audio(frame)) => {
-                out.extend(unpack_audio_frame(&frame, format, channels)?);
+                trim.append(unpack_audio_frame(&frame, format, channels)?, out);
             }
             Ok(_) => {}
             Err(oxideav_core::Error::NeedMore) | Err(oxideav_core::Error::Eof) => return Ok(()),
@@ -1278,7 +1345,7 @@ mod tests {
             assert_eq!(out_rate, sample_rate);
             assert!(!decoded.is_empty());
             assert!(decoded.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
-            // MP3 adds codec delay/padding; just require audible signal.
+            // Untagged MP3 adds codec delay/padding; just require audible signal.
             let peak = decoded.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
             assert!(peak > 0.2, "{ext}: decoded signal too quiet (peak {peak})");
         }
@@ -1294,8 +1361,8 @@ mod tests {
             })
             .collect();
         let config = oxideav_vorbis::oggfile::StreamEncoderConfig::new(sample_rate, 1);
-        let bytes =
-            oxideav_vorbis::oggfile::encode_pcm_to_ogg(&[pcm], &config).expect("encode Vorbis");
+        let bytes = oxideav_vorbis::oggfile::encode_pcm_to_ogg(std::slice::from_ref(&pcm), &config)
+            .expect("encode Vorbis");
         let path =
             std::env::temp_dir().join(format!("maolan_oxideav_vorbis_{}.ogg", std::process::id()));
         std::fs::write(&path, bytes).expect("write Vorbis");
@@ -1306,6 +1373,23 @@ mod tests {
         assert_eq!(rate, sample_rate);
         assert!(decoded.iter().all(|sample| sample.is_finite()));
         assert!(decoded.iter().any(|sample| sample.abs() > 0.1));
+        let count = pcm.len().min(decoded.len());
+        let (dot, expected_energy, decoded_energy) =
+            pcm[..count].iter().zip(&decoded[..count]).fold(
+                (0.0_f64, 0.0_f64, 0.0_f64),
+                |(dot, expected, actual), (&a, &b)| {
+                    (
+                        dot + f64::from(a) * f64::from(b),
+                        expected + f64::from(a) * f64::from(a),
+                        actual + f64::from(b) * f64::from(b),
+                    )
+                },
+            );
+        let correlation = dot / (expected_energy * decoded_energy).sqrt();
+        assert!(
+            correlation > 0.99,
+            "Vorbis decode does not match its source (correlation {correlation})"
+        );
     }
 
     #[test]
@@ -1515,6 +1599,89 @@ mod tests {
             (total_frames as i64 - frames as i64).abs() <= 8_192,
             "decoded frames {total_frames} far from {frames}"
         );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri isolation does not support filesystem open")]
+    fn streaming_decoder_applies_mp3_gapless_trim() {
+        let sample_rate = 48_000u32;
+        let frames = sample_rate as usize / 2;
+        let burst_period = sample_rate as usize / 4;
+        let burst_len = sample_rate as usize / 10;
+        let source: Vec<f32> = (0..frames)
+            .map(|i| {
+                let amplitude = if i % burst_period < burst_len {
+                    0.6
+                } else {
+                    0.1
+                };
+                amplitude
+                    * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sample_rate as f32).sin()
+            })
+            .collect();
+        let path = std::env::temp_dir().join(format!(
+            "maolan_streaming_mp3_gapless_{}.mp3",
+            std::process::id()
+        ));
+        let pcm: Vec<i16> = source
+            .iter()
+            .map(|sample| (sample * f32::from(i16::MAX)) as i16)
+            .collect();
+        let mut encoder = oxideav_mp3::stream_encoder::Mp3Encoder::new(
+            192,
+            sample_rate,
+            oxideav_mp3::frame::ChannelMode::SingleChannel,
+        )
+        .expect("create MP3 encoder");
+        encoder.enable_info_frame();
+        encoder.push_samples(&pcm).expect("encode MP3 samples");
+        let mut bytes = Vec::new();
+        encoder.finish(&mut bytes).expect("finish MP3");
+        std::fs::write(&path, bytes).expect("write test MP3");
+
+        let (sync_decoded, channels, rate) =
+            decode_audio_to_f32_interleaved_sync(&path).expect("synchronous MP3 decode");
+        assert_eq!((channels, rate), (1, sample_rate));
+        assert_eq!(sync_decoded.len(), source.len());
+
+        fn decode_all(decoder: &mut StreamingDecoder) -> Vec<f32> {
+            let mut samples = Vec::new();
+            while let Some(chunk) = decoder.next_chunk(997).expect("streaming MP3 decode") {
+                samples.extend(chunk);
+            }
+            samples
+        }
+
+        let mut decoder = StreamingDecoder::new(&path).expect("open streaming MP3");
+        let decoded = decode_all(&mut decoder);
+        assert_eq!(decoded.len(), source.len());
+        let rms = |samples: &[f32]| {
+            (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32)
+                .sqrt()
+        };
+        assert!(
+            rms(&decoded[..480]) > 0.25,
+            "MP3 encoder/decoder delay was not removed"
+        );
+        let onsets: Vec<usize> = decoded
+            .chunks(480)
+            .map(rms)
+            .enumerate()
+            .filter(|(i, level)| {
+                *level > 0.25
+                    && (*i == 0 || {
+                        let previous = i * 480;
+                        rms(&decoded[previous - 480..previous]) <= 0.25
+                    })
+            })
+            .map(|(i, _)| i * 480)
+            .collect();
+        assert_eq!(onsets.len(), 2, "MP3 burst onsets: {onsets:?}");
+        assert!((onsets[1] as i64 - burst_period as i64).abs() <= 480);
+
+        decoder.reset().expect("reset streaming MP3");
+        assert_eq!(decode_all(&mut decoder), decoded);
+        std::fs::remove_file(&path).expect("remove temporary MP3");
     }
 
     fn write_test_wav_f32(
