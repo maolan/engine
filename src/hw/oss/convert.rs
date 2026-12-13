@@ -207,7 +207,7 @@ pub(super) fn convert_out_from_i32_interleaved(
 
 /// Spread 16-bit LE samples into the high half of each 32-bit lane (`sample << 16`).
 #[simd]
-fn s16le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
+pub(super) fn s16le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
     let l = S::i32s::LEN;
     let n = dst.len().min(src.len() / 2);
     let mut i = 0;
@@ -227,7 +227,7 @@ fn s16le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
 
 /// Unpack 24-bit LE samples (3 bytes each) into sign-extended 32-bit lanes.
 #[simd]
-fn s24le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
+pub(super) fn s24le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
     // 3 bytes -> 4 bytes, zeroing the top byte per lane; the shifts then sign-extend bit 23.
     let shuffle = u8x16::load_array(
         simd,
@@ -251,7 +251,7 @@ fn s24le_in_kernel<S: Simd>(simd: S, src: &[u8], dst: &mut [i32]) {
 
 /// Pack the high 16 bits of each 32-bit lane into 16-bit LE samples.
 #[simd]
-fn s16le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
+pub(super) fn s16le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
     let l = S::i32s::LEN;
     let n = src.len().min(dst.len() / 2);
     let mut i = 0;
@@ -272,7 +272,7 @@ fn s16le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
 
 /// Truncate each 32-bit lane to 24 bits and pack into 3-byte LE samples.
 #[simd]
-fn s24le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
+pub(super) fn s24le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
     // Keep the low 3 bytes of each lane; the tail of the 16-byte scratch store is discarded.
     let shuffle = u8x16::load_array(
         simd,
@@ -303,13 +303,13 @@ fn s24le_out_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [u8]) {
 mod tests {
     use super::*;
 
-    fn s16le_in_expected(src: &[u8], n: usize) -> Vec<i32> {
+    pub(super) fn s16le_in_expected(src: &[u8], n: usize) -> Vec<i32> {
         (0..n)
             .map(|i| i16::from_le_bytes([src[i * 2], src[i * 2 + 1]]) as i32 * 65536)
             .collect()
     }
 
-    fn s24le_in_expected(src: &[u8], n: usize) -> Vec<i32> {
+    pub(super) fn s24le_in_expected(src: &[u8], n: usize) -> Vec<i32> {
         (0..n)
             .map(|i| {
                 let o = i * 3;
@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn s16le_in_matches_scalar() {
+    pub(super) fn s16le_in_matches_scalar() {
         let samples: Vec<i16> = (0..37).map(|i| (i * 3000 - 50_000) as i16).collect();
         let mut src = Vec::new();
         for s in &samples {
@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn s24le_in_matches_scalar() {
+    pub(super) fn s24le_in_matches_scalar() {
         let raw: Vec<i32> = (0..29).map(|i| i * 1_234_567 - 16_000_000).collect();
         let mut src = Vec::new();
         for s in &raw {
@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn s16le_out_matches_scalar() {
+    pub(super) fn s16le_out_matches_scalar() {
         let src: Vec<i32> = (0..37).map(|i| i * 50_000_000 - 900_000_000).collect();
         for n in [src.len(), 11, 3, 0] {
             let mut dst = vec![0u8; n * 2];
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn s24le_out_matches_scalar() {
+    pub(super) fn s24le_out_matches_scalar() {
         let src: Vec<i32> = (0..29).map(|i| i * 56_789 - 800_000_000).collect();
         for n in [src.len(), 9, 2, 0] {
             let mut dst = vec![0u8; n * 3];

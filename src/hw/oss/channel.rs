@@ -71,7 +71,7 @@ impl<'a> OSSChannel<'a> {
         }
     }
 
-    fn check_config(&self) -> std::io::Result<()> {
+    pub(super) fn check_config(&self) -> std::io::Result<()> {
         if !self.capture.input || self.playback.input {
             return Err(std::io::Error::other(
                 "OSSChannel expects (capture=input, playback=output)",
@@ -82,7 +82,7 @@ impl<'a> OSSChannel<'a> {
 
     /// Poll/read/write fallback used when neither device exposes
     /// `PCM_CAP_MMAP`.
-    fn run_poll_cycle(&mut self) -> std::io::Result<()> {
+    pub(super) fn run_poll_cycle(&mut self) -> std::io::Result<()> {
         self.check_config()?;
         if self.stop_requested.load(Ordering::Acquire) {
             return Err(std::io::Error::new(
@@ -104,14 +104,14 @@ impl<'a> OSSChannel<'a> {
 }
 
 struct DuplexChannelApi<'a> {
-    capture: &'a mut Audio,
-    playback: &'a mut Audio,
-    stop_requested: &'a AtomicBool,
-    now: i64,
+    pub(super) capture: &'a mut Audio,
+    pub(super) playback: &'a mut Audio,
+    pub(super) stop_requested: &'a AtomicBool,
+    pub(super) now: i64,
 }
 
 impl<'a> DuplexChannelApi<'a> {
-    fn new(
+    pub(super) fn new(
         capture: &'a mut Audio,
         playback: &'a mut Audio,
         stop_requested: &'a AtomicBool,
@@ -129,7 +129,7 @@ impl<'a> DuplexChannelApi<'a> {
         })
     }
 
-    fn run_cycle(&mut self) -> std::io::Result<()> {
+    pub(super) fn run_cycle(&mut self) -> std::io::Result<()> {
         self.check_stop()?;
         let frames = self.capture.chsamples as i64;
         let mut cycle_end = self.capture.shared_cycle_end_add(frames);
@@ -242,7 +242,7 @@ impl<'a> DuplexChannelApi<'a> {
         Ok(())
     }
 
-    fn process_one_now(audio: &mut Audio, now: i64) -> std::io::Result<()> {
+    pub(super) fn process_one_now(audio: &mut Audio, now: i64) -> std::io::Result<()> {
         audio.frame_stamp = now;
         let wake = audio.channel.wakeup_time(audio, now);
         let mut processed = false;
@@ -266,14 +266,14 @@ impl<'a> DuplexChannelApi<'a> {
         Ok(())
     }
 
-    fn check_time_and_run(&mut self) -> std::io::Result<()> {
+    pub(super) fn check_time_and_run(&mut self) -> std::io::Result<()> {
         self.update_now()?;
         Self::process_one_now(self.capture, self.now)?;
         Self::process_one_now(self.playback, self.now)?;
         Ok(())
     }
 
-    fn update_now(&mut self) -> std::io::Result<()> {
+    pub(super) fn update_now(&mut self) -> std::io::Result<()> {
         self.now = self
             .capture
             .frame_clock
@@ -282,7 +282,7 @@ impl<'a> DuplexChannelApi<'a> {
         Ok(())
     }
 
-    fn xrun_gap(&mut self) -> i64 {
+    pub(super) fn xrun_gap(&mut self) -> i64 {
         let max_end = self
             .capture
             .channel
@@ -301,16 +301,16 @@ impl<'a> DuplexChannelApi<'a> {
         buffer_gap
     }
 
-    fn all_finished(&self) -> bool {
+    pub(super) fn all_finished(&self) -> bool {
         self.capture.channel.total_finished(self.now)
             && self.playback.channel.total_finished(self.now)
     }
 
-    fn sleep(&self) -> std::io::Result<()> {
+    pub(super) fn sleep(&self) -> std::io::Result<()> {
         self.sleep_until(self.next_wakeup())
     }
 
-    fn next_wakeup(&self) -> i64 {
+    pub(super) fn next_wakeup(&self) -> i64 {
         self.capture
             .channel
             .wakeup_time(self.capture, self.capture.frame_stamp)
@@ -321,7 +321,7 @@ impl<'a> DuplexChannelApi<'a> {
             )
     }
 
-    fn sleep_until(&self, wake: i64) -> std::io::Result<()> {
+    pub(super) fn sleep_until(&self, wake: i64) -> std::io::Result<()> {
         self.check_stop()?;
         let now = self.capture.frame_stamp.max(self.playback.frame_stamp);
         // Never sleep longer than one buffer: after a transport stop the
@@ -341,11 +341,11 @@ impl<'a> DuplexChannelApi<'a> {
         Ok(())
     }
 
-    fn stop_requested(&self) -> bool {
+    pub(super) fn stop_requested(&self) -> bool {
         self.stop_requested.load(Ordering::Acquire)
     }
 
-    fn check_stop(&self) -> std::io::Result<()> {
+    pub(super) fn check_stop(&self) -> std::io::Result<()> {
         if self.stop_requested() {
             Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
