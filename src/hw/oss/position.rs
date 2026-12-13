@@ -39,7 +39,7 @@ impl MmapProgress {
 mod tests {
     use super::*;
 
-    fn count(samples: i64, fifo_samples: i32) -> OssCount {
+    pub(super) fn count(samples: i64, fifo_samples: i32) -> OssCount {
         OssCount {
             samples,
             fifo_samples,
@@ -48,7 +48,7 @@ mod tests {
     }
 
     #[test]
-    fn playback_acquisition_does_not_invent_a_ring_wrap() {
+    pub(super) fn playback_acquisition_does_not_invent_a_ring_wrap() {
         let mut progress = MmapProgress::default();
         // mmap acquires 128 frames, then the feeder consumes 48.
         assert_eq!(
@@ -73,7 +73,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_wraps_and_long_sessions_preserve_exact_progress() {
+    pub(super) fn whole_wraps_and_long_sessions_preserve_exact_progress() {
         let mut progress = MmapProgress::default();
         let start = (1_i64 << 32) + 96;
         assert_eq!(
@@ -91,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_or_reset_counters_do_not_corrupt_progress() {
+    pub(super) fn invalid_or_reset_counters_do_not_corrupt_progress() {
         assert!(stream_frame(&count(-1, 0), true).is_err());
         assert!(stream_frame(&count(128, -1), false).is_err());
         assert!(stream_frame(&count(0, 128), false).is_err());

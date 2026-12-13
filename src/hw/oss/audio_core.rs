@@ -73,14 +73,14 @@ pub(super) struct BufferRecord {
 }
 
 impl BufferRecord {
-    fn empty() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             buffer: Buffer::default(),
             end_frames: 0,
         }
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         self.buffer.len() > 0
     }
 }
@@ -212,7 +212,7 @@ impl DoubleBufferedChannel {
         Ok(())
     }
 
-    fn process_read(
+    pub(super) fn process_read(
         audio: &mut Audio,
         read: &mut ReadChannel,
         rec: &mut BufferRecord,
@@ -339,7 +339,7 @@ impl DoubleBufferedChannel {
         Ok(())
     }
 
-    fn process_write(
+    pub(super) fn process_write(
         audio: &mut Audio,
         write: &mut WriteChannel,
         rec: &mut BufferRecord,
@@ -611,7 +611,7 @@ mod tests {
 
     // Anonymous memory and /dev/null keep these tests independent of the
     // user's live audio device. Injected channel progress avoids ioctls.
-    fn mapped_audio() -> Audio {
+    pub(super) fn mapped_audio() -> Audio {
         let capacity = 8;
         // SAFETY: anonymous private mapping, owned and unmapped by Audio::drop.
         let map = unsafe {
@@ -668,7 +668,7 @@ mod tests {
         }
     }
 
-    fn writer(head: i64, physical: i64) -> WriteChannel {
+    pub(super) fn writer(head: i64, physical: i64) -> WriteChannel {
         WriteChannel {
             st: ChannelState {
                 last_processing: 1008,
@@ -681,7 +681,7 @@ mod tests {
         }
     }
 
-    fn block(end_frames: i64) -> BufferRecord {
+    pub(super) fn block(end_frames: i64) -> BufferRecord {
         BufferRecord {
             buffer: Buffer {
                 data: vec![1, 2, 3, 4],
@@ -691,7 +691,7 @@ mod tests {
         }
     }
 
-    fn ring(audio: &Audio) -> Vec<u8> {
+    pub(super) fn ring(audio: &Audio) -> Vec<u8> {
         let mut result = vec![0; 8];
         assert_eq!(audio.read_map(&mut result, 0, 8), 8);
         result
@@ -702,7 +702,7 @@ mod tests {
         ignore = "Syscall open is not supported by Miri"
     )]
     #[test]
-    fn mapped_period_wraps_without_overwriting_other_frames() {
+    pub(super) fn mapped_period_wraps_without_overwriting_other_frames() {
         let mut audio = mapped_audio();
         let mut write = writer(8, 6);
         let mut rec = block(12);
@@ -717,7 +717,7 @@ mod tests {
         ignore = "Syscall open is not supported by Miri"
     )]
     #[test]
-    fn late_write_keeps_the_unplayed_suffix() {
+    pub(super) fn late_write_keeps_the_unplayed_suffix() {
         let mut audio = mapped_audio();
         let mut write = writer(10, 8);
         let mut rec = block(12);
@@ -731,7 +731,7 @@ mod tests {
         ignore = "Syscall open is not supported by Miri"
     )]
     #[test]
-    fn full_ring_retains_pending_output_until_space_opens() {
+    pub(super) fn full_ring_retains_pending_output_until_space_opens() {
         let mut audio = mapped_audio();
         let mut write = writer(8, 6);
         // Earlier output already occupies frames 8..14.
@@ -752,7 +752,7 @@ mod tests {
         ignore = "Syscall open is not supported by Miri"
     )]
     #[test]
-    fn capture_prefetch_does_not_advance_primary_period() {
+    pub(super) fn capture_prefetch_does_not_advance_primary_period() {
         let mut audio = mapped_audio();
         audio.input = true;
         audio.write_map(Some(&mut [8, 9, 10, 11, 4, 5, 6, 7]), 0, 8);
@@ -774,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_moves_buffer_grid_without_faking_device_progress() {
+    pub(super) fn recovery_moves_buffer_grid_without_faking_device_progress() {
         let mut channel = DoubleBufferedChannel::new_write(4, 4);
         channel.kind = ChannelKind::Write(writer(1024, 1024));
         channel.reset_buffers(1032, 1);

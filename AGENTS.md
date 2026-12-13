@@ -11,7 +11,7 @@ cargo fmt
 
 ## Clippy Warnings
 
-If `cargo clippy --all-targets --fix --allow-dirty` does **not** automatically fix all warnings, fix the remaining warnings manually.
+If `cargo clippy --all-targets --fix --allow-dirty --all-features` does **not** automatically fix all warnings, fix the remaining warnings manually.
 
 - Do **not** use `#![allow(...)]` or `#[allow(...)]` directives to silence clippy warnings.
 - Address the underlying issue reported by clippy.
