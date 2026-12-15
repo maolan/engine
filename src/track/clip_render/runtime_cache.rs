@@ -75,12 +75,41 @@ impl TrackData {
         self.rt.audio_clip_cache.insert(name.to_string(), buffer);
     }
 
+    pub(crate) fn spawn_clip_preloads(&self) {
+        let sample_rate = self.sample_rate.round().max(1.0) as u32;
+        let mut audio_pending = HashSet::new();
+        for clip in self.audio.clips().iter() {
+            let name = Self::clip_playback_name(clip).to_string();
+            if !audio_pending.insert(name.clone()) || self.rt.audio_clip_cache.contains_key(&name) {
+                continue;
+            }
+            let path = self.resolve_clip_path(&name);
+            let cache = self.rt.audio_clip_cache.clone();
+            drop(tokio::task::spawn_blocking(move || {
+                if let Some(buffer) = TrackData::load_audio_clip_buffer(&path, sample_rate) {
+                    cache.insert(name, Arc::new(buffer));
+                }
+            }));
+        }
+        let mut midi_pending = HashSet::new();
+        for clip in self.midi.clips().iter() {
+            let name = clip.name.clone();
+            if !midi_pending.insert(name.clone()) || self.rt.midi_clip_cache.contains_key(&name) {
+                continue;
+            }
+            let path = self.resolve_clip_path(&name);
+            let cache = self.rt.midi_clip_cache.clone();
+            let sample_rate = self.sample_rate;
+            drop(tokio::task::spawn_blocking(move || {
+                if let Some(events) = TrackData::load_midi_clip_events(&path, sample_rate) {
+                    cache.insert(name, Arc::new(events));
+                }
+            }));
+        }
+    }
+
     pub(crate) fn preload_audio_clip_cache(&mut self) {
-        // Every clip now streams, so each preloaded clip spawns a producer
-        // thread. A global cap (`streaming::MAX_STREAMING_PRODUCERS`) bounds
-        // the total thread count across the engine; clips beyond the cap
-        // fall back to a whole-file buffered decode when loaded, trading RAM
-        // for thread count rather than spawning unbounded producers.
+        // Decode and resample each missing clip into an immutable buffer.
         let missing: Vec<String> = self
             .audio
             .clips()

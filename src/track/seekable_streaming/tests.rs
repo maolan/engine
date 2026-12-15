@@ -73,13 +73,11 @@ fn seekable_stream_exact_first_samples_and_audible_through_track() {
     clip.id = "clip-1".to_string();
     clip.fade_enabled = false;
     track.audio.push_clip(clip);
+    track.preload_audio_clip_cache();
 
-    // The producer decodes on a background thread, so initial blocks may
-    // under-run with silence while the stream primes (thread startup is
-    // slow to schedule on some CI machines). Capture every block and
-    // locate the first one that is frame-exact at its transport offset;
-    // a systematically delayed stream (e.g. one block behind) can never
-    // match at the correct offset.
+    // Capture every block and locate the first one that is frame-exact at
+    // its transport offset; a systematically delayed buffer can never match
+    // at the correct offset.
     let mut blocks: Vec<Vec<f32>> = Vec::with_capacity(188);
     let mut peak = 0.0f32;
     for cycle in 0..188 {

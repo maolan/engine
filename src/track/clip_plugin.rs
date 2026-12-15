@@ -1,15 +1,13 @@
 use super::*;
 
 pub(crate) enum AudioClipBuffer {
-    /// Whole file decoded into memory (fallback when streaming setup fails,
-    /// and used directly by tests/fixtures).
-    #[cfg(any(feature = "audio", test))]
+    /// Whole file decoded and resampled into immutable memory during preload.
     Buffered { channels: usize, samples: Vec<f32> },
-    /// Incrementally decoded by a producer thread into per-channel rings.
-    #[cfg(feature = "audio")]
+    /// Legacy producer-backed stream, retained for focused streaming tests.
+    #[cfg(all(test, feature = "audio"))]
     Streaming(Arc<streaming::StreamingClipBuffer>),
-    /// Engine-rate PCM/WAV file served by a producer thread that can seek
-    /// to any frame in O(1); reads/writes go through per-channel rings.
+    /// Legacy seekable stream, retained for focused streaming tests.
+    #[cfg(all(test, feature = "audio"))]
     SeekableStreaming(Arc<seekable_streaming::SeekableStreamingClipBuffer>),
 }
 

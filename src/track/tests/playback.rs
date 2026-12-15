@@ -31,7 +31,7 @@ fn offline_subset_matches_full_render_and_skips_unrelated_work() {
 
     let mut state = State::default();
     for index in 0..64 {
-        let mut track = Track::new(format!("track-{index}"), 1, 1, 0, 0, 64, 48_000.0);
+        let track = Track::new(format!("track-{index}"), 1, 1, 0, 0, 64, 48_000.0);
         let mut clip = AudioClip::new("clip".into(), 0, 64);
         clip.fade_enabled = false;
         track.audio.push_clip(clip);

@@ -32,6 +32,7 @@ mod midi_io;
 #[cfg(feature = "plugins")]
 mod plugins;
 mod process;
+#[cfg(any(test, not(feature = "audio")))]
 mod seekable_streaming;
 mod session;
 mod streaming;

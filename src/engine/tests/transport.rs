@@ -256,17 +256,17 @@ async fn recording_peaks_query_reports_real_take_bounds_and_channel_extrema() {
     engine.recording.record_enabled = true;
     engine.recording.audio_recordings.insert(
         "capture".into(),
-        RecordingSession {
-            start_sample: 4096,
-            samples: vec![0.0; 257 * 2],
-            channels: 2,
-            file_name: "unfinished.wav".into(),
-            stripe_peaks: vec![
+        RecordingSession::from_samples(
+            4096,
+            vec![0.0; 257 * 2],
+            2,
+            "unfinished.wav".into(),
+            vec![
                 vec![[-0.3, 0.7], [-0.9, 0.1]],
                 vec![[-0.2, 0.8], [-0.6, 0.4]],
             ],
-            current_stripe_frames: 257,
-        },
+            257,
+        ),
     );
     engine
         .handle_query_request(Action::RequestRecordingPeaks)

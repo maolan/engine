@@ -41,7 +41,7 @@ impl TrackData {
             return;
         }
         let clip_end = clip_start.saturating_add(clip_len);
-        let Some(events) = self.rt.midi_clip_cache.get(&clip.name).cloned() else {
+        let Some(events) = self.rt.midi_clip_cache.get(&clip.name) else {
             return;
         };
         for (segment_start, segment_end, out_offset) in segments {
@@ -246,7 +246,7 @@ impl TrackData {
         {
             return;
         }
-        let Some(events) = self.rt.midi_clip_cache.get(&clip.name).cloned() else {
+        let Some(events) = self.rt.midi_clip_cache.get(&clip.name) else {
             return;
         };
         let local_to = position.saturating_sub(clip_start);

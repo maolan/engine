@@ -10,7 +10,7 @@ pub struct BufferedDriver {
     input_shared: Option<Arc<InputShared>>,
     audio_ins: Vec<Arc<AudioIO>>,
     audio_outs: Vec<Arc<AudioIO>>,
-    input_queue: Vec<f32>,
+    input_queue: std::collections::VecDeque<f32>,
     /// Reusable interleaved output period; fed to the ring without any
     /// intermediate VecDeque copy.
     output_period: Vec<f32>,
@@ -139,22 +139,19 @@ impl BufferedDriver {
             .unwrap_or(requested_rate) as usize;
         let period_samples = period_frames.saturating_mul(output_channels);
         let output_capacity = nperiods.saturating_mul(period_samples).max(period_samples);
-        let wait_timeout = Duration::from_millis(
-            ((period_frames as u64) * 1_000 / sample_rate.max(1) as u64).max(2),
-        );
         let (output_producer, output_consumer) = RingBuffer::<f32>::new(output_capacity.max(1));
         let output_shared = Arc::new(OutputShared {
-            gate: Mutex::new(OutputGate { stopped: false }),
+            gate: Mutex::new(()),
             condvar: Condvar::new(),
+            stopped: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             xruns: AtomicUsize::new(0),
-            wait_timeout,
-            idle_timeout: Duration::from_millis(2),
         });
         let output_context = Box::into_raw(Box::new(OutputCallbackContext {
             shared: output_shared.clone(),
             consumer: output_consumer,
             scratch: RefCell::new(Vec::with_capacity(period_samples)),
+            layouts: RefCell::new(Vec::with_capacity(output_channels)),
             last_sample_time: Cell::new(None),
         }));
         let render_result = set_render_callback(unit, output_context.cast::<c_void>());
@@ -168,18 +165,19 @@ impl BufferedDriver {
 
         // ---- input -------------------------------------------------------
         let (input_shared, input_context) = if input_on_primary {
-            let in_capacity = period_samples.saturating_mul(4).max(period_samples).max(1);
+            let input_period_samples = period_frames.saturating_mul(input_channels);
+            let in_capacity = input_period_samples.saturating_mul(4).max(1);
             let (producer, consumer) = RingBuffer::<f32>::new(in_capacity);
             let shared = Arc::new(InputShared {
                 consumer: Mutex::new(consumer),
-                channels: input_channels.max(1),
                 overflow_drops: AtomicUsize::new(0),
                 xruns: AtomicUsize::new(0),
             });
             let context = Box::into_raw(Box::new(InputCallbackContext {
                 shared: shared.clone(),
                 producer,
-                scratch: RefCell::new(Vec::with_capacity(period_samples)),
+                scratch: RefCell::new(Vec::with_capacity(input_period_samples)),
+                layouts: RefCell::new(Vec::with_capacity(input_channels)),
                 last_sample_time: Cell::new(None),
             }));
             if let Err(err) = set_input_callback(unit, context.cast::<c_void>()) {
@@ -235,7 +233,6 @@ impl BufferedDriver {
                 let (producer, consumer) = RingBuffer::<f32>::new(in_capacity);
                 let shared = Arc::new(InputShared {
                     consumer: Mutex::new(consumer),
-                    channels: in_channels.max(1),
                     overflow_drops: AtomicUsize::new(0),
                     xruns: AtomicUsize::new(0),
                 });
@@ -243,6 +240,7 @@ impl BufferedDriver {
                     shared: shared.clone(),
                     producer,
                     scratch: RefCell::new(Vec::with_capacity(in_capacity)),
+                    layouts: RefCell::new(Vec::with_capacity(in_channels)),
                     last_sample_time: Cell::new(None),
                 }));
                 if let Err(err) = set_input_callback(in_unit, context.cast::<c_void>()) {
@@ -302,7 +300,7 @@ impl BufferedDriver {
             input_shared: final_input_shared,
             audio_ins,
             audio_outs,
-            input_queue: Vec::new(),
+            input_queue: std::collections::VecDeque::with_capacity(period_samples * 2),
             output_period: vec![0.0_f32; period_samples],
             output_gain_linear: 1.0,
             output_balance: 0.0,
@@ -381,7 +379,7 @@ impl BufferedDriver {
             && let Ok(mut consumer) = shared.consumer.lock()
         {
             while let Ok(sample) = consumer.pop() {
-                self.input_queue.push(sample);
+                self.input_queue.push_back(sample);
             }
         }
 
@@ -389,12 +387,13 @@ impl BufferedDriver {
         let consume_frames = (have_samples / input_channels).min(input_frames);
         let consume_samples = consume_frames.saturating_mul(input_channels);
 
+        let input_samples = self.input_queue.make_contiguous();
         if let Some(slot) = &self.plan_slot {
             let plan = slot.load();
             crate::hw::ports::fill_arena_from_interleaved(
                 &plan,
                 input_frames,
-                &self.input_queue[..consume_samples],
+                &input_samples[..consume_samples],
                 input_channels,
             );
         } else {
@@ -445,7 +444,8 @@ impl BufferedDriver {
             .map_err(|_| "CoreAudio output gate poisoned".to_string())?;
         let mut offset = 0_usize;
         while offset < period.len() {
-            if self.stop_requested.load(Ordering::Acquire) || gate.stopped {
+            if self.stop_requested.load(Ordering::Acquire) || shared.stopped.load(Ordering::Acquire)
+            {
                 return Ok(());
             }
             while offset < period.len() {
@@ -482,10 +482,7 @@ impl BufferedDriver {
 
     pub fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
-        // The render callback uses this flag to decide whether it may block
-        // waiting for engine data (playing) or must fall back to silence
-        // immediately (stopped), so the HAL IO thread never overruns the
-        // buffer deadline on a starved queue.
+        // Report starvation as an xrun only while transport is active.
         self.output_shared.playing.store(playing, Ordering::Release);
     }
 
@@ -495,9 +492,7 @@ impl BufferedDriver {
         }
         self.closed = true;
         self.stop_requested.store(true, Ordering::Release);
-        if let Ok(mut gate) = self.output_shared.gate.lock() {
-            gate.stopped = true;
-        }
+        self.output_shared.stopped.store(true, Ordering::Release);
         self.output_shared.condvar.notify_all();
         // SAFETY: stopping a HALOutput unit is synchronous with respect to
         // its IO thread, so no callback is running once Stop returns.

@@ -19,9 +19,8 @@
 //!   refcon; it stays valid until `AudioOutputUnitStop` returns (stop is
 //!   synchronous with respect to the IO thread) and the box is reclaimed
 //!   in `close_fds`.
-//! - The callback only locks the small shared gate mutex (and, on input
-//!   overflow only, the consumer mutex); it never calls into driver code
-//!   that could re-enter the HAL IO thread.
+//! - Callbacks never lock a mutex or wait for engine work. Output starvation
+//!   emits silence, and input overflow discards complete incoming frames.
 
 pub mod midi;
 

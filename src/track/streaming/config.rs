@@ -1,14 +1,10 @@
+#[cfg(all(test, feature = "audio"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const DEFAULT_RING_BUFFER_MULTIPLIER: usize = 8;
 /// Minimum/maximum accepted ring capacity multiplier.
 const MIN_RING_BUFFER_MULTIPLIER: usize = 2;
 const MAX_RING_BUFFER_MULTIPLIER: usize = 32;
-
-/// Engine-wide ring capacity multiplier, set from
-/// `Action::OpenAudioDevice::ring_buffer_multiplier` when the audio device
-/// is opened. The streaming clip loader reads it when sizing new rings.
-static RING_BUFFER_MULTIPLIER: AtomicUsize = AtomicUsize::new(DEFAULT_RING_BUFFER_MULTIPLIER);
 
 /// Clamp a user-provided multiplier: 0 means "use the default" (8),
 /// otherwise clamp into 2..=32.
@@ -19,30 +15,26 @@ pub fn clamp_ring_buffer_multiplier(multiplier: usize) -> usize {
     }
 }
 
-/// Store the engine-wide ring capacity multiplier (already clamped).
+/// Retain the device-setting entry point for protocol compatibility. Preloaded
+/// decoded buffers do not require a playback ring.
 pub fn set_ring_buffer_multiplier(multiplier: usize) {
-    RING_BUFFER_MULTIPLIER.store(clamp_ring_buffer_multiplier(multiplier), Ordering::Relaxed);
-}
-
-/// Current engine-wide ring capacity multiplier.
-pub fn ring_buffer_multiplier() -> usize {
-    RING_BUFFER_MULTIPLIER.load(Ordering::Relaxed)
+    let _ = clamp_ring_buffer_multiplier(multiplier);
 }
 
 /// Frames decoded per producer iteration.
+#[cfg(feature = "audio")]
 pub(crate) const DECODE_CHUNK_FRAMES: usize = 4096;
 
-/// Hard cap on live streaming producer threads across the engine. Sessions
-/// with very many clips would otherwise spawn one thread (and one set of
-/// rings) per clip at preload time; beyond this cap new streaming-class
-/// clips fall back to a whole-file buffered decode instead.
+/// Hard cap on live streaming producer threads across the engine.
+#[cfg(all(test, feature = "audio"))]
 pub(crate) const MAX_STREAMING_PRODUCERS: usize = 128;
 
 /// Number of currently live streaming producer threads.
+#[cfg(all(test, feature = "audio"))]
 static LIVE_PRODUCERS: AtomicUsize = AtomicUsize::new(0);
 
-/// Try to reserve one streaming producer slot. Returns `false` when the cap
-/// is reached; callers must then fall back to a buffered decode.
+/// Try to reserve one streaming producer slot.
+#[cfg(all(test, feature = "audio"))]
 pub(crate) fn try_acquire_producer_slot() -> bool {
     let mut live = LIVE_PRODUCERS.load(Ordering::Relaxed);
     loop {
@@ -62,6 +54,7 @@ pub(crate) fn try_acquire_producer_slot() -> bool {
 }
 
 /// Return a streaming producer slot claimed with [`try_acquire_producer_slot`].
+#[cfg(all(test, feature = "audio"))]
 pub(crate) fn release_producer_slot() {
     LIVE_PRODUCERS.fetch_sub(1, Ordering::Relaxed);
 }

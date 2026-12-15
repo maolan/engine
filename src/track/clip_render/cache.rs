@@ -1,6 +1,7 @@
 use super::*;
 
 impl TrackData {
+    #[cfg(all(test, feature = "audio"))]
     pub(super) fn read_clip_window_offline(
         &mut self,
         buffer: &AudioClipBuffer,
@@ -31,37 +32,28 @@ impl TrackData {
         self.rt.clip_window_scratch = window;
     }
 
-    /// Decoding strategy for an audio clip file.
-    #[cfg(feature = "audio")]
-    pub(crate) fn choose_clip_strategy(
-        is_wav: bool,
-        probed: Option<&crate::audio_codec::AudioFileInfo>,
-        engine_rate: u32,
-    ) -> ClipStrategy {
-        match probed {
-            Some(info) if is_wav && info.sample_rate == engine_rate => ClipStrategy::SeekableWav,
-            _ => ClipStrategy::Streaming,
-        }
-    }
-
     pub(crate) fn invalidate_midi_clip_cache(&mut self, clip_name: &str) {
         self.rt.midi_clip_cache.remove(clip_name);
     }
 
     #[cfg(feature = "audio")]
-    pub(crate) fn load_audio_clip_buffer(path: &Path) -> Option<AudioClipBuffer> {
-        let open_started = std::time::Instant::now();
-        let (samples, channels, _sample_rate) =
-            crate::audio_codec::decode_audio_to_f32_interleaved_preferring_wav(path).ok()?;
-        let open_elapsed = open_started.elapsed().as_secs_f64() * 1000.0;
-        let read_started = std::time::Instant::now();
-        let read_elapsed = read_started.elapsed().as_secs_f64() * 1000.0;
-        if open_elapsed > 20.0 || read_elapsed > 20.0 {
+    pub(crate) fn load_audio_clip_buffer(path: &Path, engine_rate: u32) -> Option<AudioClipBuffer> {
+        let load_started = std::time::Instant::now();
+        let info = crate::audio_codec::probe_audio_file(path).ok()?;
+        let channels = info.channels.max(1);
+        let mut reader = streaming::OfflineReader::new(
+            path,
+            engine_rate.max(1) as usize,
+            info.sample_rate.max(1) as usize,
+            channels,
+        );
+        let samples = reader.read_all().ok()?;
+        let elapsed = load_started.elapsed().as_secs_f64() * 1000.0;
+        if elapsed > 20.0 {
             tracing::warn!(
-                "Slow audio load '{}' open={:.1}ms read={:.1}ms samples={} channels={}",
+                "Slow audio load '{}' took {:.1}ms samples={} channels={}",
                 path.display(),
-                open_elapsed,
-                read_elapsed,
+                elapsed,
                 samples.len(),
                 channels
             );
@@ -72,74 +64,30 @@ impl TrackData {
         Some(AudioClipBuffer::Buffered { channels, samples })
     }
 
-    /// Load a clip's audio. Every audio clip streams: engine-rate PCM/WAV
-    /// files take the seekable streaming path (O(1) frame seeks, no decode
-    /// cost), everything else (mp3/flac/ogg at any rate, or WAV at a foreign
-    /// rate) uses the incremental streaming decoder with resampling. If
-    /// streaming setup fails, fall back to the whole-file `Buffered` decode
-    /// so the clip still plays.
+    #[cfg(not(feature = "audio"))]
+    pub(crate) fn load_audio_clip_buffer(path: &Path, engine_rate: u32) -> Option<AudioClipBuffer> {
+        let (samples, channels) = seekable_streaming::decode_wav_pcm(path, engine_rate)
+            .map_err(|error| {
+                tracing::warn!(
+                    "Clip '{}' cannot play without codec support ({error}); enable the `audio` cargo feature",
+                    path.display()
+                );
+            })
+            .ok()?;
+        Some(AudioClipBuffer::Buffered { channels, samples })
+    }
+
+    /// Decode and resample a clip during preload. The cached buffer is immutable,
+    /// so timeline seeks and simultaneous references need no shared cursor.
     pub(crate) fn clip_buffer(&mut self, clip_name: &str) -> Option<Arc<AudioClipBuffer>> {
         if let Some(cached) = self.rt.audio_clip_cache.get(clip_name) {
-            return Some(cached.clone());
+            return Some(cached);
         }
         let path = self.resolve_clip_path(clip_name);
         let engine_rate = self.sample_rate.round().max(1.0) as u32;
 
         let load_started = std::time::Instant::now();
-        #[cfg(feature = "audio")]
-        let loaded = {
-            let is_wav = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
-            let probed = crate::audio_codec::probe_audio_file(&path).ok();
-            match Self::choose_clip_strategy(is_wav, probed.as_ref(), engine_rate) {
-                ClipStrategy::SeekableWav => {
-                    let period_frames = self.process_block_size().max(1);
-                    let multiplier = streaming::ring_buffer_multiplier();
-                    match seekable_streaming::SeekableStreamingClipBuffer::start(
-                        &path,
-                        engine_rate as usize,
-                        period_frames,
-                        multiplier,
-                    ) {
-                        Ok(stream) => Some(AudioClipBuffer::SeekableStreaming(Arc::new(stream))),
-                        Err(e) => {
-                            tracing::warn!(
-                                "Seekable streaming setup failed for '{}' ({e}); trying compressed streaming",
-                                path.display()
-                            );
-                            self.start_compressed_stream(&path, engine_rate as usize)
-                        }
-                    }
-                }
-                ClipStrategy::Streaming => {
-                    self.start_compressed_stream(&path, engine_rate as usize)
-                }
-            }
-        }?;
-        #[cfg(not(feature = "audio"))]
-        let loaded = {
-            // Without codec support only engine-rate PCM/WAV files can play,
-            // via the codec-free seekable streaming path.
-            let period_frames = self.process_block_size().max(1);
-            let multiplier = streaming::ring_buffer_multiplier();
-            match seekable_streaming::SeekableStreamingClipBuffer::start(
-                &path,
-                engine_rate as usize,
-                period_frames,
-                multiplier,
-            ) {
-                Ok(stream) => Some(AudioClipBuffer::SeekableStreaming(Arc::new(stream))),
-                Err(e) => {
-                    tracing::warn!(
-                        "Clip '{}' cannot play without codec support ({e}); enable the `audio` cargo feature",
-                        path.display()
-                    );
-                    None
-                }
-            }
-        }?;
+        let loaded = Self::load_audio_clip_buffer(&path, engine_rate)?;
         let elapsed = load_started.elapsed().as_secs_f64() * 1000.0;
         if elapsed > 20.0 {
             tracing::warn!(
@@ -154,27 +102,6 @@ impl TrackData {
             .audio_clip_cache
             .insert(clip_name.to_string(), loaded.clone());
         Some(loaded)
-    }
-
-    /// Whole-file decode fallback used when streaming setup fails.
-    #[cfg(feature = "audio")]
-    pub(crate) fn start_compressed_stream(
-        &self,
-        path: &Path,
-        engine_rate: usize,
-    ) -> Option<AudioClipBuffer> {
-        let period_frames = self.process_block_size().max(1);
-        let multiplier = streaming::ring_buffer_multiplier();
-        match streaming::StreamingClipBuffer::start(path, engine_rate, period_frames, multiplier) {
-            Ok(stream) => Some(AudioClipBuffer::Streaming(Arc::new(stream))),
-            Err(e) => {
-                tracing::warn!(
-                    "Streaming setup failed for '{}' ({e}); falling back to buffered decode",
-                    path.display()
-                );
-                Self::load_audio_clip_buffer(path)
-            }
-        }
     }
 
     pub(crate) fn clip_playback_name(clip: &crate::audio::clip::AudioClip) -> &str {

@@ -114,7 +114,7 @@ impl TrackData {
 
     pub(crate) fn midi_clip_events(&mut self, clip_name: &str) -> Option<MidiClipEvents> {
         if let Some(cached) = self.rt.midi_clip_cache.get(clip_name) {
-            return Some(cached.clone());
+            return Some(cached);
         }
         let path = self.resolve_clip_path(clip_name);
         let loaded = Self::load_midi_clip_events(&path, self.sample_rate)?;

@@ -443,7 +443,7 @@ impl TrackData {
             let input_lane = arrangement_clip
                 .input_channel
                 .min(input_events.len().saturating_sub(1));
-            let events = match self.rt.midi_clip_cache.get(&arrangement_clip.name).cloned() {
+            let events = match self.rt.midi_clip_cache.get(&arrangement_clip.name) {
                 Some(e) => e,
                 None => {
                     remove_indices.push(i);

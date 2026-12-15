@@ -2,6 +2,14 @@ use super::*;
 
 impl Engine {
     pub(crate) async fn handle_request(&mut self, a: Action) {
+        let preload_changed_sources = matches!(
+            &a,
+            Action::RenameClip { .. }
+                | Action::SetClipIdentity { .. }
+                | Action::SetClipSourceName { .. }
+                | Action::SetClipPitchCorrection { .. }
+                | Action::SetUnusedClips { .. }
+        );
         match a {
             Action::Log { source, message } => {
                 self.notify_event(Event::Log { source, message }).await;
@@ -70,6 +78,11 @@ impl Engine {
             }
             other => {
                 self.handle_request_inner(other, true).await;
+            }
+        }
+        if preload_changed_sources && self.transport.playing {
+            for track in self.state_snapshot.load_full().tracks.values() {
+                track.lock().spawn_clip_preloads();
             }
         }
         self.publish_state_snapshot();

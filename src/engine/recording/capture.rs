@@ -47,17 +47,21 @@ impl Engine {
                         self.seed_record_start_discard();
                         discard = self.recording.discard_remaining_frames;
                     }
+                    let file_name = Self::next_recording_file_name(name);
+                    let path = self.session_audio_dir().map(|dir| dir.join(&file_name));
+                    let sample_rate = self.sample_rate().max(1.0) as u32;
                     let audio_entry = self
                         .recording
                         .audio_recordings
                         .entry(name.clone())
-                        .or_insert_with(|| RecordingSession {
-                            start_sample: start,
-                            samples: Vec::with_capacity(keep * audio_channels * 2),
-                            channels: audio_channels,
-                            file_name: Self::next_recording_file_name(name),
-                            stripe_peaks: vec![Vec::new(); audio_channels],
-                            current_stripe_frames: 0,
+                        .or_insert_with(|| {
+                            RecordingSession::new(
+                                start,
+                                audio_channels,
+                                file_name,
+                                path,
+                                sample_rate,
+                            )
                         });
                     if audio_entry.channels != audio_channels {
                         continue;
@@ -67,25 +71,28 @@ impl Engine {
                     {
                         let from = offset.min(audio_frames);
                         let to = offset.saturating_add(keep).min(audio_frames);
+                        let mut samples = Vec::with_capacity((to - from) * audio_channels);
                         for (frame, _) in track.rt.record_tap_outs[0][from..to].iter().enumerate() {
                             let frame = from + frame;
                             let is_new_stripe =
                                 entry.current_stripe_frames % RECORDING_STRIPE_FRAMES == 0;
                             for ch in 0..audio_channels {
-                                let sample = track.rt.record_tap_outs[ch][frame].clamp(-1.0, 1.0);
+                                let sample = track.rt.record_tap_outs[ch][frame];
+                                let peak_sample = sample.clamp(-1.0, 1.0);
                                 if is_new_stripe {
-                                    entry.stripe_peaks[ch].push([sample, sample]);
+                                    entry.stripe_peaks[ch].push([peak_sample, peak_sample]);
                                 } else {
                                     let idx = entry.stripe_peaks[ch].len() - 1;
                                     entry.stripe_peaks[ch][idx][0] =
-                                        entry.stripe_peaks[ch][idx][0].min(sample);
+                                        entry.stripe_peaks[ch][idx][0].min(peak_sample);
                                     entry.stripe_peaks[ch][idx][1] =
-                                        entry.stripe_peaks[ch][idx][1].max(sample);
+                                        entry.stripe_peaks[ch][idx][1].max(peak_sample);
                                 }
-                                entry.samples.push(track.rt.record_tap_outs[ch][frame]);
+                                samples.push(sample);
                             }
                             entry.current_stripe_frames += 1;
                         }
+                        entry.append(samples);
                     }
                 }
 
@@ -158,109 +165,14 @@ impl Engine {
     }
 
     pub(crate) async fn flush_completed_recordings(&mut self) {
-        if self.recording.completed_audio_recordings.is_empty()
-            && self.recording.completed_midi_recordings.is_empty()
-        {
-            return;
-        }
-        let Some(audio_dir) = self.session_audio_dir() else {
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        };
-        let Some(midi_dir) = self.session_midi_dir() else {
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        };
-        if std::fs::create_dir_all(&audio_dir).is_err()
-            || std::fs::create_dir_all(&midi_dir).is_err()
-        {
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        }
-        let rate = self
-            .hw_driver_info
-            .map(|info| info.sample_rate)
-            .unwrap_or(48_000);
+        self.reap_finished_recordings(false).await;
         let completed_audio = std::mem::take(&mut self.recording.completed_audio_recordings);
         for (track_name, rec) in completed_audio {
-            self.flush_recording_entry(&audio_dir, rate, track_name, rec)
-                .await;
+            self.schedule_audio_recording(track_name, rec);
         }
         let completed_midi = std::mem::take(&mut self.recording.completed_midi_recordings);
         for (track_name, rec) in completed_midi {
-            self.flush_midi_recording_entry(&midi_dir, rate as u32, track_name, rec)
-                .await;
-        }
-    }
-
-    pub(crate) async fn flush_recordings(&mut self) {
-        let Some(audio_dir) = self.session_audio_dir() else {
-            if !self.recording.audio_recordings.is_empty()
-                || !self.recording.midi_recordings.is_empty()
-                || !self.recording.completed_audio_recordings.is_empty()
-                || !self.recording.completed_midi_recordings.is_empty()
-            {
-                self.notify_clients(Err("Recording stopped: session path is not set".to_string()))
-                    .await;
-            }
-            self.recording.audio_recordings.clear();
-            self.recording.midi_recordings.clear();
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        };
-        if std::fs::create_dir_all(&audio_dir).is_err() {
-            self.notify_clients(Err(format!(
-                "Recording stopped: failed to create audio directory {}",
-                audio_dir.display()
-            )))
-            .await;
-            self.recording.audio_recordings.clear();
-            self.recording.midi_recordings.clear();
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        }
-        let Some(midi_dir) = self.session_midi_dir() else {
-            self.recording.audio_recordings.clear();
-            self.recording.midi_recordings.clear();
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        };
-        if std::fs::create_dir_all(&midi_dir).is_err() {
-            self.recording.audio_recordings.clear();
-            self.recording.midi_recordings.clear();
-            self.recording.completed_audio_recordings.clear();
-            self.recording.completed_midi_recordings.clear();
-            return;
-        }
-        let rate = self
-            .hw_driver_info
-            .map(|info| info.sample_rate)
-            .unwrap_or(48_000);
-        let completed_audio = std::mem::take(&mut self.recording.completed_audio_recordings);
-        for (track_name, rec) in completed_audio {
-            self.flush_recording_entry(&audio_dir, rate, track_name, rec)
-                .await;
-        }
-        let completed_midi = std::mem::take(&mut self.recording.completed_midi_recordings);
-        for (track_name, rec) in completed_midi {
-            self.flush_midi_recording_entry(&midi_dir, rate as u32, track_name, rec)
-                .await;
-        }
-        let recordings = std::mem::take(&mut self.recording.audio_recordings);
-        for (track_name, rec) in recordings {
-            self.flush_recording_entry(&audio_dir, rate, track_name, rec)
-                .await;
-        }
-        let midi_recordings = std::mem::take(&mut self.recording.midi_recordings);
-        for (track_name, rec) in midi_recordings {
-            self.flush_midi_recording_entry(&midi_dir, rate as u32, track_name, rec)
-                .await;
+            self.schedule_midi_recording(track_name, rec);
         }
     }
 }

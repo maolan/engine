@@ -1,4 +1,5 @@
-//! Seekable streaming playback for engine-rate PCM/WAV clips.
+//! Legacy seekable streaming retained for focused tests. Codec-free production
+//! builds use `decode_wav_pcm` to create immutable preload buffers.
 //!
 //! A [`SeekableStreamingClipBuffer`] serves audio from a WAV file that is
 //! already at the engine sample rate. Unlike [`super::streaming::StreamingClipBuffer`]
@@ -23,25 +24,59 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(all(test, feature = "audio"))]
+use std::path::PathBuf;
+#[cfg(all(test, feature = "audio"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(all(test, feature = "audio"))]
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(all(test, feature = "audio"))]
 use std::thread::JoinHandle;
+#[cfg(all(test, feature = "audio"))]
 use std::time::Duration;
 
+#[cfg(all(test, feature = "audio"))]
 use rtrb::{Consumer, Producer, RingBuffer};
 
+#[cfg(all(test, feature = "audio"))]
 use super::streaming::{DECODE_CHUNK_FRAMES, try_acquire_producer_slot};
 
 /// On-disk layout of a PCM (integer or float) RIFF/WAVE stream.
+#[cfg(all(test, feature = "audio"))]
 mod buffer;
+#[cfg(all(test, feature = "audio"))]
 mod control;
 mod layout;
+#[cfg(all(test, feature = "audio"))]
 mod producer;
 
+#[cfg(all(test, feature = "audio"))]
 pub use buffer::SeekableStreamingClipBuffer;
+
+#[cfg(not(feature = "audio"))]
+pub(crate) fn decode_wav_pcm(path: &Path, engine_rate: u32) -> io::Result<(Vec<f32>, usize)> {
+    let layout = parse_wav_pcm_layout(path)?;
+    if layout.sample_rate != engine_rate {
+        return Err(io::Error::other(format!(
+            "WAV sample rate {} does not match engine rate {engine_rate}",
+            layout.sample_rate
+        )));
+    }
+    let channels = layout.channels.max(1);
+    let file = File::open(path)?;
+    let mut bytes = vec![0_u8; layout.data_len as usize];
+    read_exact_at(&file, layout.data_offset, &mut bytes)?;
+    let frames = layout.total_frames();
+    let mut samples = Vec::new();
+    layout.convert_interleaved(&bytes, frames, &mut samples);
+    Ok((samples, channels))
+}
+
+#[cfg(all(test, feature = "audio"))]
 use control::*;
 use layout::*;
+#[cfg(all(test, feature = "audio"))]
 use producer::*;
 #[cfg(all(test, feature = "audio"))]
 mod tests;

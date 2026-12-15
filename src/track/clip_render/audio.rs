@@ -103,16 +103,15 @@ impl TrackData {
         }
 
         let playback_name = Self::clip_playback_name(clip);
-        let buffer = match self.rt.audio_clip_cache.get(playback_name).cloned() {
+        let buffer = match self.rt.audio_clip_cache.get(playback_name) {
             Some(buffer) => buffer,
-            None => {
-                tracing::warn!(
-                    "Audio clip cache miss for '{}' on track '{}'; loading from disk",
-                    playback_name,
-                    self.name
-                );
+            None if self
+                .offline_random_access
+                .load(std::sync::atomic::Ordering::Relaxed) =>
+            {
                 self.clip_buffer(playback_name)?
             }
+            None => return None,
         };
         #[cfg(feature = "plugins")]
         let has_clip_plugins = clip.plugin_graph_json.is_some();
@@ -126,9 +125,7 @@ impl TrackData {
         }
 
         if !clip.pitch_correction_points.is_empty() {
-            // Pitch correction needs random access into the decoded samples;
-            // read just the needed window from the clip's buffer instead of
-            // decoding the whole file into memory.
+            // Pitch correction reads a window from the immutable preloaded buffer.
             let input_count = self.audio.ins.len().max(1);
             let source_offset = clip.pitch_correction_source_offset.unwrap_or(clip.offset);
             let source_from =
@@ -247,7 +244,7 @@ impl TrackData {
 
         // Reversed playback reads the source backwards, which the streaming
         // rings cannot do; read the needed window and walk it in reverse.
-        #[cfg(feature = "audio")]
+        #[cfg(all(test, feature = "audio"))]
         if clip.reversed && !matches!(buffer.as_ref(), AudioClipBuffer::Buffered { .. }) {
             let clip_channels = buffer_channel_count(&buffer);
             let total_frames = match buffer.as_ref() {
@@ -335,7 +332,7 @@ impl TrackData {
         }
 
         match buffer.as_ref() {
-            #[cfg(feature = "audio")]
+            #[cfg(all(test, feature = "audio"))]
             AudioClipBuffer::Streaming(stream) => {
                 let clip_channels = stream.channels().max(1);
                 let input_count = self.audio.ins.len().max(1);
@@ -364,6 +361,7 @@ impl TrackData {
                     block.copy_from_slice(&stream_blocks[source_channel]);
                 }
             }
+            #[cfg(all(test, feature = "audio"))]
             AudioClipBuffer::SeekableStreaming(stream) => {
                 let clip_channels = stream.channels().max(1);
                 let input_count = self.audio.ins.len().max(1);
@@ -392,7 +390,6 @@ impl TrackData {
                     block.copy_from_slice(&stream_blocks[source_channel]);
                 }
             }
-            #[cfg(any(feature = "audio", test))]
             AudioClipBuffer::Buffered { channels, samples } => {
                 let channels = (*channels).max(1);
                 let total_frames = samples.len() / channels;
