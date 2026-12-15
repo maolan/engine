@@ -17,7 +17,27 @@ impl Engine {
             if self.transport.awaiting_hwfinished {
                 self.append_recorded_cycle();
             }
-            self.flush_recordings().await;
+            if self.transport.playing {
+                let completed_audio =
+                    std::mem::take(&mut self.recording.completed_audio_recordings);
+                for (track_name, rec) in completed_audio {
+                    self.schedule_audio_recording(track_name, rec);
+                }
+                let audio = std::mem::take(&mut self.recording.audio_recordings);
+                for (track_name, rec) in audio {
+                    self.schedule_audio_recording(track_name, rec);
+                }
+                let completed_midi = std::mem::take(&mut self.recording.completed_midi_recordings);
+                for (track_name, rec) in completed_midi {
+                    self.schedule_midi_recording(track_name, rec);
+                }
+                let midi = std::mem::take(&mut self.recording.midi_recordings);
+                for (track_name, rec) in midi {
+                    self.schedule_midi_recording(track_name, rec);
+                }
+            } else {
+                self.flush_recordings().await;
+            }
         } else if self.session.session_dir.is_none() {
             self.notify_clients(Err(
                 "Recording enabled but session path is not set".to_string()

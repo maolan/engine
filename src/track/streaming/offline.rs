@@ -6,9 +6,9 @@ use std::io;
 use std::path::Path;
 #[cfg(feature = "audio")]
 use std::path::PathBuf;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::sync::Arc;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 #[cfg(feature = "audio")]
@@ -17,7 +17,7 @@ use rubato::{Async, Resampler};
 #[cfg(feature = "audio")]
 use crate::audio_codec::StreamingDecoder;
 /// Shared producer control state.
-#[cfg(feature = "audio")]
+#[cfg(all(test, feature = "audio"))]
 pub(crate) struct ProducerControl {
     pub(crate) stop: Arc<AtomicBool>,
     /// 0 = no seek pending, otherwise `requested_source_frame + 1`.
@@ -43,7 +43,7 @@ pub(crate) struct OfflineReader {
 
 #[cfg(feature = "audio")]
 impl OfflineReader {
-    pub(super) fn new(
+    pub(crate) fn new(
         path: &Path,
         engine_rate: usize,
         source_rate: usize,
@@ -146,6 +146,20 @@ impl OfflineReader {
         Ok(self.pending_frames() > 0)
     }
 
+    pub(crate) fn read_all(&mut self) -> io::Result<Vec<f32>> {
+        self.restart()?;
+        let mut samples = Vec::new();
+        while self.decode_pending()? {
+            samples.extend_from_slice(&self.pending[self.pending_from..]);
+            let frames = self.pending_frames();
+            self.position = self.position.saturating_add(frames);
+            self.pending.clear();
+            self.pending_from = 0;
+        }
+        Ok(samples)
+    }
+
+    #[cfg(test)]
     pub(super) fn read_into(
         &mut self,
         start: usize,

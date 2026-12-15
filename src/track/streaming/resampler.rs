@@ -2,12 +2,12 @@
 use super::*;
 #[cfg(feature = "audio")]
 use std::io;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::path::PathBuf;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use rtrb::Producer;
 #[cfg(feature = "audio")]
 use rubato::{Async, FixedAsync, PolynomialDegree};
@@ -30,7 +30,7 @@ pub(super) fn make_resampler(
     .map_err(|e| io::Error::other(format!("Failed to create resampler: {e}")))
 }
 
-#[cfg(feature = "audio")]
+#[cfg(test)]
 pub(super) fn producer_main(
     path: PathBuf,
     engine_rate: usize,

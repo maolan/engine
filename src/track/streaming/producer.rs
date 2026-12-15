@@ -1,24 +1,24 @@
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use super::*;
 #[cfg(feature = "audio")]
 use std::io;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::path::Path;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::sync::atomic::Ordering;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use std::time::Duration;
 
 #[cfg(feature = "audio")]
 use audioadapter_buffers::direct::InterleavedSlice;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use rtrb::Producer;
 #[cfg(feature = "audio")]
 use rubato::{Async, Indexing, Resampler};
 
-#[cfg(feature = "audio")]
+#[cfg(test)]
 use crate::audio_codec::StreamingDecoder;
-#[cfg(feature = "audio")]
+#[cfg(test)]
 pub(super) fn run_producer(
     path: &Path,
     engine_rate: usize,
@@ -200,7 +200,7 @@ pub(super) fn process_resampler_chunk(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg(feature = "audio")]
+#[cfg(test)]
 pub(super) fn push_chunk(
     chunk: Vec<f32>,
     frames: usize,

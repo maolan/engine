@@ -34,9 +34,8 @@ features; the crate builds with `default = []`:
 | `plugins` | Out-of-process CLAP/VST3/LV2/AU plugin hosting, plugin graphs, plugin messages | `maolan-plugin-protocol` |
 | `mixosc` | OSC control-surface automation | `mixosc` |
 
-Without `audio`, engine-rate PCM/WAV clips still play via the codec-free
-seekable streaming path, but compressed formats and file export are
-unavailable. Without `midi`, MIDI tracks still process internal events, but
+Without `audio`, engine-rate PCM/WAV clips still play via codec-free decoded
+preload buffers, but compressed formats and file export are unavailable. Without `midi`, MIDI tracks still process internal events, but
 `.mid` file I/O is disabled. Without `plugins`, the plugin API is absent
 entirely.
 

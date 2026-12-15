@@ -8,24 +8,13 @@ pub(super) fn reset_channel_buffers(buffers: &mut Vec<Vec<f32>>, channels: usize
     }
 }
 
-/// Decoding strategy chosen for an audio clip file (see
-/// [`TrackData::choose_clip_strategy`]).
-#[cfg(feature = "audio")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClipStrategy {
-    /// Engine-rate PCM/WAV: O(1)-seekable streaming producer.
-    SeekableWav,
-    /// Anything else: incremental decode + resample streaming producer.
-    Streaming,
-}
-
 /// Channel count of any `AudioClipBuffer` variant.
 pub(super) fn buffer_channel_count(buffer: &AudioClipBuffer) -> usize {
     match buffer {
-        #[cfg(any(feature = "audio", test))]
         AudioClipBuffer::Buffered { channels, .. } => (*channels).max(1),
-        #[cfg(feature = "audio")]
+        #[cfg(all(test, feature = "audio"))]
         AudioClipBuffer::Streaming(stream) => stream.channels().max(1),
+        #[cfg(all(test, feature = "audio"))]
         AudioClipBuffer::SeekableStreaming(stream) => stream.channels().max(1),
     }
 }
@@ -52,8 +41,8 @@ pub(super) fn clip_sample_window(
     bytes: &mut Vec<u8>,
     interleaved: &mut Vec<f32>,
 ) -> Option<usize> {
+    let _ = (&bytes, &interleaved);
     match buffer {
-        #[cfg(any(feature = "audio", test))]
         AudioClipBuffer::Buffered { channels, samples } => {
             let channels = (*channels).max(1);
             let total_frames = samples.len() / channels;
@@ -68,11 +57,12 @@ pub(super) fn clip_sample_window(
             }
             Some(channels)
         }
-        #[cfg(feature = "audio")]
+        #[cfg(all(test, feature = "audio"))]
         AudioClipBuffer::Streaming(stream) => stream
             .read_window_into(start, len, window)
             .ok()
             .map(|()| stream.channels()),
+        #[cfg(all(test, feature = "audio"))]
         AudioClipBuffer::SeekableStreaming(stream) => stream
             .read_window_into(start, len, window, bytes, interleaved)
             .ok()

@@ -6,20 +6,20 @@ mod stop_silence_tests {
 
     fn test_context(
         capacity: usize,
-        wait_timeout: Duration,
+        _wait_timeout: Duration,
     ) -> (OutputCallbackContext, Producer<f32>) {
         let (producer, consumer) = RingBuffer::<f32>::new(capacity);
         let context = OutputCallbackContext {
             shared: Arc::new(OutputShared {
-                gate: Mutex::new(OutputGate { stopped: false }),
+                gate: Mutex::new(()),
                 condvar: Condvar::new(),
+                stopped: AtomicBool::new(false),
                 playing: AtomicBool::new(false),
                 xruns: AtomicUsize::new(0),
-                wait_timeout,
-                idle_timeout: Duration::from_millis(1),
             }),
             consumer,
             scratch: RefCell::new(Vec::new()),
+            layouts: RefCell::new(Vec::with_capacity(2)),
             last_sample_time: Cell::new(None),
         };
         (context, producer)
@@ -76,17 +76,74 @@ mod stop_silence_tests {
     }
 
     #[test]
-    fn starved_callback_still_backpressures_while_playing() {
+    fn starved_callback_never_waits_while_playing() {
         let (mut context, _producer) = test_context(4096, Duration::from_millis(150));
         context.shared.playing.store(true, Ordering::Release);
-        let (mut list, _, _, _storage) = make_abl(64, 2);
+        let (mut list, ptr, len, _storage) = make_abl(64, 2);
         let start = Instant::now();
         fill_output_buffers(&mut context, 64, &mut list);
         assert!(
-            start.elapsed() >= Duration::from_millis(100),
-            "playing callback should wait for engine data, returned after {:?}",
+            start.elapsed() < Duration::from_millis(100),
+            "playing callback waited for engine data for {:?}",
             start.elapsed()
         );
+        let out = unsafe { read_abl(ptr, len) };
+        assert!(out.iter().all(|sample| *sample == 0.0));
+        assert_eq!(context.shared.xruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn input_overflow_drops_complete_frames_without_locking_the_consumer() {
+        let (producer, consumer) = RingBuffer::<f32>::new(4);
+        let shared = Arc::new(InputShared {
+            consumer: Mutex::new(consumer),
+            overflow_drops: AtomicUsize::new(0),
+            xruns: AtomicUsize::new(0),
+        });
+        let mut context = InputCallbackContext {
+            shared: shared.clone(),
+            producer,
+            scratch: RefCell::new(Vec::with_capacity(4)),
+            layouts: RefCell::new(Vec::with_capacity(2)),
+            last_sample_time: Cell::new(None),
+        };
+        context.producer.push(1.0).unwrap();
+        context.producer.push(2.0).unwrap();
+        let (mut list, _, _, _storage) = make_abl(2, 2);
+        let first = list.m_buffers[0].m_data.cast::<f32>();
+        unsafe {
+            *first = 3.0;
+            *first.add(1) = 4.0;
+            *first.add(2) = 5.0;
+            *first.add(3) = 6.0;
+        }
+        push_input_buffers(&mut context, 2, &mut list);
+        assert_eq!(shared.overflow_drops.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.xruns.load(Ordering::Relaxed), 1);
+        let mut consumer = shared.consumer.lock().unwrap();
+        let samples: Vec<f32> = (0..4).map(|_| consumer.pop().unwrap()).collect();
+        assert_eq!(samples, [1.0, 2.0, 3.0, 4.0]);
+        assert!(consumer.pop().is_err());
+    }
+
+    #[test]
+    fn underrun_preserves_partial_frame_for_next_callback() {
+        let (mut context, mut producer) = test_context(8, Duration::ZERO);
+        context.shared.playing.store(true, Ordering::Release);
+        let (mut list, ptr, len, _storage) = make_abl(2, 2);
+        // Simulate preemption between publishing the left and right samples.
+        for sample in [1.0, 2.0, 3.0] {
+            producer.push(sample).unwrap();
+        }
+        fill_output_buffers(&mut context, 2, &mut list);
+        assert_eq!(unsafe { read_abl(ptr, len) }, [1.0, 2.0, 0.0, 0.0]);
+        assert_eq!(context.shared.xruns.load(Ordering::Relaxed), 1);
+        for sample in [4.0, 5.0, 6.0] {
+            producer.push(sample).unwrap();
+        }
+        fill_output_buffers(&mut context, 2, &mut list);
+        assert_eq!(unsafe { read_abl(ptr, len) }, [3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(context.shared.xruns.load(Ordering::Relaxed), 1);
     }
 
     #[test]

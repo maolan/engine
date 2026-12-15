@@ -127,7 +127,6 @@ impl SeekableStreamingClipBuffer {
     }
 
     /// Total decoded frames in the source file, if known.
-    #[cfg(feature = "audio")]
     pub fn total_frames(&self) -> Option<u64> {
         Some(self.total_frames as u64)
     }

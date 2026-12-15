@@ -277,6 +277,7 @@ pub struct RecordingFields {
     pub midi_recordings: HashMap<String, MidiRecordingSession>,
     pub completed_audio_recordings: Vec<(String, RecordingSession)>,
     pub completed_midi_recordings: Vec<(String, MidiRecordingSession)>,
+    pub pending_recording_flushes: Vec<PendingRecordingFlush>,
 }
 
 /// Modulators, their cached values, and the MixOSC automation socket/state.

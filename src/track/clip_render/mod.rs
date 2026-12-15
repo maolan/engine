@@ -24,8 +24,6 @@ mod mix;
 mod runtime;
 mod runtime_cache;
 mod segments;
-#[cfg(feature = "audio")]
-pub(crate) use helpers::ClipStrategy;
 use helpers::*;
 #[cfg(all(test, feature = "audio"))]
 mod tests;

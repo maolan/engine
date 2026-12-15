@@ -71,6 +71,7 @@ fn render_track_peak(path: &Path, cycles: usize) -> f32 {
     clip.id = "clip-1".to_string();
     clip.fade_enabled = false;
     track.audio.push_clip(clip);
+    track.preload_audio_clip_cache();
     let mut peak = 0.0f32;
     for cycle in 0..cycles {
         track.rt.transport_sample = cycle * 256;
@@ -109,9 +110,8 @@ fn stereo_tone_flac(name: &str, sample_rate: u32, seconds: f64, freq: f32) -> Pa
 #[test]
 #[cfg_attr(miri, ignore = "Miri execution exceeds one minute")]
 fn streaming_clip_audible_through_track_render() {
-    // Regression test: a 44.1 kHz stereo FLAC (foreign rate → Streaming
-    // strategy) must produce audible-level track output. The original bug
-    // report was complete silence for exactly this class of file.
+    // Regression test: a preloaded 44.1 kHz stereo FLAC must produce
+    // audible-level track output after resampling to the engine rate.
     let path = stereo_tone_flac("maolan_stream_track_render", 44_100, 1.0, 440.0);
     let peak = render_track_peak(&path, 188); // ~1s of engine-rate frames
     std::fs::remove_file(&path).expect("remove temporary test file");

@@ -1,5 +1,18 @@
 use super::*;
 
+#[cfg_attr(miri, ignore = "Miri isolation does not support realtime clock access")]
+#[test]
+fn recording_file_names_are_unique_for_short_loop_takes() {
+    assert_ne!(
+        Engine::next_recording_file_name("track"),
+        Engine::next_recording_file_name("track")
+    );
+    assert_ne!(
+        Engine::next_midi_recording_file_name("track"),
+        Engine::next_midi_recording_file_name("track")
+    );
+}
+
 #[test]
 fn playback_leads_audible_cursor_and_capture_is_behind_it() {
     let (mut engine, _rx) = make_engine_with_client();
@@ -67,20 +80,48 @@ fn delayed_capture_clips_startup_and_wraps_at_its_own_loop_boundary() {
     ignore = "test writes temporary audio files, which Miri isolation does not support"
 )]
 #[tokio::test]
+async fn threaded_recording_writer_preserves_all_blocks() {
+    let (mut engine, _rx) = make_engine_with_client();
+    let dir = std::env::temp_dir().join(format!("maolan-writer-{}", std::process::id()));
+    let file_name = "streamed.wav".to_string();
+    let mut rec =
+        RecordingSession::new(0, 1, file_name.clone(), Some(dir.join(&file_name)), 48_000);
+    let samples: Vec<f32> = (0..4_096).map(|i| i as f32 / 4_096.0).collect();
+    for block in samples.chunks(37) {
+        rec.append(block.to_vec());
+    }
+    rec.current_stripe_frames = samples.len();
+    rec.stripe_peaks = vec![vec![[0.0, 1.0]]];
+    engine
+        .flush_recording_entry(&dir, 48_000, "test".into(), rec)
+        .await;
+    let (saved, channels, _) =
+        crate::audio_codec::decode_audio_to_f32_interleaved_sync(&dir.join(file_name)).unwrap();
+    assert_eq!(channels, 1);
+    assert_eq!(saved, samples);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "audio")]
+#[cfg_attr(
+    miri,
+    ignore = "test writes temporary audio files, which Miri isolation does not support"
+)]
+#[tokio::test]
 async fn recording_flush_preserves_compensated_start_and_all_samples() {
     let (mut engine, mut rx) = make_engine_with_client();
     engine.transport.hw_output_latency_frames = 384;
     let dir = std::env::temp_dir().join(format!("maolan-calibrated-flush-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let samples: Vec<f32> = (0..1024).map(|i| i as f32 / 1024.0).collect();
-    let rec = RecordingSession {
-        start_sample: 1256,
-        samples: samples.clone(),
-        channels: 1,
-        file_name: "take.wav".into(),
-        stripe_peaks: vec![vec![[0.0, 1.0]; 4]],
-        current_stripe_frames: 1024,
-    };
+    let rec = RecordingSession::from_samples(
+        1256,
+        samples.clone(),
+        1,
+        "take.wav".into(),
+        vec![vec![[0.0, 1.0]; 4]],
+        1024,
+    );
     engine
         .flush_recording_entry(&dir, 48_000, "test".into(), rec)
         .await;

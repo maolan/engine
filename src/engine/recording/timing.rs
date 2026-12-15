@@ -127,7 +127,12 @@ impl Engine {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        format!("{}_{}.wav", Self::sanitize_file_stem(track_name), ts)
+        format!(
+            "{}_{}_{}.wav",
+            Self::sanitize_file_stem(track_name),
+            ts,
+            crate::message::generate_clip_id()
+        )
     }
 
     pub(crate) fn next_midi_recording_file_name(track_name: &str) -> String {
@@ -135,6 +140,11 @@ impl Engine {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        format!("{}_{}.mid", Self::sanitize_file_stem(track_name), ts)
+        format!(
+            "{}_{}_{}.mid",
+            Self::sanitize_file_stem(track_name),
+            ts,
+            crate::message::generate_clip_id()
+        )
     }
 }

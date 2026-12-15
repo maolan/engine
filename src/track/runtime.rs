@@ -129,6 +129,56 @@ pub(crate) struct PluginGraphScratch {
     pub(super) output_slices: Vec<&'static mut [f32]>,
 }
 
+pub struct ClipCache<T> {
+    values: Arc<ArcSwap<HashMap<String, Arc<T>>>>,
+}
+
+impl<T> Clone for ClipCache<T> {
+    fn clone(&self) -> Self {
+        Self {
+            values: self.values.clone(),
+        }
+    }
+}
+
+impl<T> Default for ClipCache<T> {
+    fn default() -> Self {
+        Self {
+            values: Arc::new(ArcSwap::from_pointee(HashMap::new())),
+        }
+    }
+}
+
+impl<T> ClipCache<T> {
+    pub fn get(&self, name: &str) -> Option<Arc<T>> {
+        self.values.load().get(name).cloned()
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.values.load().contains_key(name)
+    }
+
+    pub fn insert(&self, name: String, value: Arc<T>) {
+        self.values.rcu(|current| {
+            let mut next = (**current).clone();
+            next.insert(name.clone(), value.clone());
+            Arc::new(next)
+        });
+    }
+
+    pub fn remove(&self, name: &str) {
+        self.values.rcu(|current| {
+            let mut next = (**current).clone();
+            next.remove(name);
+            Arc::new(next)
+        });
+    }
+
+    pub fn clear(&self) {
+        self.values.store(Arc::new(HashMap::new()));
+    }
+}
+
 pub struct TrackRt {
     pub echoed_parameter_updates: Vec<crate::message::Action>,
     pub pending_hw_midi_out_events: Vec<HwMidiOutEvent>,
@@ -150,7 +200,7 @@ pub struct TrackRt {
     pub record_tap_outs: Vec<Vec<f32>>,
     pub record_tap_midi_in: Vec<MidiEvent>,
     pub(super) record_tap_enabled: bool,
-    pub(super) audio_clip_cache: HashMap<String, Arc<AudioClipBuffer>>,
+    pub(super) audio_clip_cache: ClipCache<AudioClipBuffer>,
     #[cfg(feature = "plugins")]
     pub(super) clip_plugin_tracks: HashMap<String, ClipPluginRuntime>,
     #[cfg(feature = "plugins")]
@@ -159,7 +209,7 @@ pub struct TrackRt {
     pub(super) active_clip_plugin_keys: HashSet<Arc<str>>,
     pub(crate) clip_pitch_shifters: HashMap<String, ClipPitchShifter>,
     pub(crate) clip_groove_shifters: HashMap<String, CachedClipGrooveShifter>,
-    pub(super) midi_clip_cache: HashMap<String, MidiClipEvents>,
+    pub(super) midi_clip_cache: ClipCache<Vec<(usize, Vec<u8>)>>,
     pub(super) internal_output_routes_cache: Vec<Vec<Arc<AudioIO>>>,
     pub(super) audio_route_cache_dirty: bool,
     pub(super) midi_input_to_out_routes_cache: Vec<Vec<usize>>,
@@ -226,7 +276,7 @@ impl TrackRt {
             record_tap_outs: vec![vec![0.0; buffer_size]; audio_outs],
             record_tap_midi_in: vec![],
             record_tap_enabled: false,
-            audio_clip_cache: HashMap::new(),
+            audio_clip_cache: ClipCache::default(),
             #[cfg(feature = "plugins")]
             clip_plugin_tracks: HashMap::new(),
             #[cfg(feature = "plugins")]
@@ -235,7 +285,7 @@ impl TrackRt {
             active_clip_plugin_keys: HashSet::new(),
             clip_pitch_shifters: HashMap::new(),
             clip_groove_shifters: HashMap::new(),
-            midi_clip_cache: HashMap::new(),
+            midi_clip_cache: ClipCache::default(),
             internal_output_routes_cache: Vec::new(),
             audio_route_cache_dirty: true,
             midi_input_to_out_routes_cache: Vec::new(),

@@ -31,6 +31,8 @@ mod topology;
 mod transport;
 
 type HwDeviceInfo = (usize, usize, usize, ((usize, usize), (usize, usize)));
+type RecordingFlushResult = Result<Option<Action>, String>;
+type PendingRecordingFlush = (String, JoinHandle<RecordingFlushResult>);
 
 pub fn parse_automation_lanes(
     value: &serde_json::Value,
@@ -173,17 +175,7 @@ pub(crate) struct HwDriverInfo {
     pub fresh_capture: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct RecordingSession {
-    start_sample: usize,
-    samples: Vec<f32>,
-    channels: usize,
-    file_name: String,
-
-    stripe_peaks: Vec<Vec<[f32; 2]>>,
-
-    current_stripe_frames: usize,
-}
+pub(crate) use recording::RecordingSession;
 
 const RECORDING_STRIPE_FRAMES: usize = 256;
 

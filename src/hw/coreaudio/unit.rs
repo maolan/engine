@@ -295,6 +295,7 @@ pub(super) fn sample_time_discontinuity(
 
 /// Frames dropped/repeated implied by a sample-time discontinuity, for
 /// diagnostics. Returns 0 when the jump is within normal jitter.
+#[cfg(test)]
 pub(super) fn discontinuity_frames(last: f64, current: f64, frames: u32) -> usize {
     if frames == 0 {
         return 0;

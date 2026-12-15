@@ -75,9 +75,11 @@ impl Engine {
 
         self.add_grouped_clip_to_track(track_name, kind, audio_clip.clone(), midi_clip.clone());
         if let Some(track) = self.state.lock().tracks.get(track_name).cloned() {
-            // Track::lock() is not a mutex. Finish cache mutations at this
-            // cycle boundary before another request or audio cycle can use the track.
-            track.lock().preload_clips();
+            if self.transport.playing {
+                track.lock().spawn_clip_preloads();
+            } else {
+                track.lock().preload_clips();
+            }
             tracing::debug!(
                 "Preloaded clips for track '{}' after AddGroupedClip",
                 track_name
