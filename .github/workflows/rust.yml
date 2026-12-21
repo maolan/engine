@@ -86,3 +86,63 @@ jobs:
 
       - name: Run full test suite under Miri
         run: cargo miri test --all-targets --all-features --no-fail-fast
+
+  lint-and-test-freebsd:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache
+          key: freebsd-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: freebsd-cargo-
+
+      - name: Test in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          envs: CARGO_HOME CARGO_TARGET_DIR CARGO_TERM_COLOR
+          sync: rsync
+          copyback: true
+          cache-after-prepare: true
+          prepare: |
+            pkg install -y rust pkgconf jackit
+          run: |
+            cargo clippy --all-targets -- -D warnings
+            cargo clippy --all-targets --all-features -- -D warnings
+            cargo test --all-targets
+            cargo test --all-targets --all-features
+
+  lint-and-test-openbsd:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache
+          key: openbsd-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: openbsd-cargo-
+
+      - name: Test in OpenBSD
+        uses: vmactions/openbsd-vm@v1
+        with:
+          envs: CARGO_HOME CARGO_TARGET_DIR CARGO_TERM_COLOR
+          sync: rsync
+          copyback: true
+          cache-after-prepare: true
+          prepare: |
+            pkg_add -I rust rust-clippy pkgconf jack
+          run: |
+            cargo clippy --all-targets -- -D warnings
+            cargo clippy --all-targets --all-features -- -D warnings
+            cargo test --all-targets
+            cargo test --all-targets --all-features
