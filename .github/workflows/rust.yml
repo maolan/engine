@@ -92,6 +92,7 @@ jobs:
     env:
       CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo
       CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
+      RUSTUP_HOME: ${{ github.workspace }}/.ci-cache/rustup
     steps:
       - uses: actions/checkout@v6
 
@@ -105,17 +106,24 @@ jobs:
       - name: Test in FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
-          envs: CARGO_HOME CARGO_TARGET_DIR CARGO_TERM_COLOR
+          envs: CARGO_HOME CARGO_TARGET_DIR CARGO_TERM_COLOR RUSTUP_HOME
           sync: rsync
           copyback: true
           cache-after-prepare: true
           prepare: |
-            pkg install -y rust pkgconf jackit
+            pkg install -y rustup-init pkgconf jackit
+            rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+            export PATH="$CARGO_HOME/bin:$PATH"
+            rustup toolchain install nightly --profile minimal --component clippy,miri
+            rustup default nightly
           run: |
+            export PATH="$CARGO_HOME/bin:$PATH"
             cargo clippy --all-targets -- -D warnings
             cargo clippy --all-targets --all-features -- -D warnings
             cargo test --all-targets
             cargo test --all-targets --all-features
+            cargo miri setup
+            cargo miri test --all-targets --all-features --no-fail-fast
 
   lint-and-test-openbsd:
     runs-on: ubuntu-latest
