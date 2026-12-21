@@ -45,7 +45,7 @@ impl Timecode {
             || (frame_rate == FrameRate::Fps2997Drop
                 && seconds == 0
                 && frames < 2
-                && minutes % 10 != 0)
+                && !minutes.is_multiple_of(10))
         {
             return None;
         }

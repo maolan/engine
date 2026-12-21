@@ -14,18 +14,6 @@ fn recording_file_names_are_unique_for_short_loop_takes() {
 }
 
 #[test]
-fn recording_file_names_are_unique_for_short_loop_takes() {
-    assert_ne!(
-        Engine::next_recording_file_name("track"),
-        Engine::next_recording_file_name("track")
-    );
-    assert_ne!(
-        Engine::next_midi_recording_file_name("track"),
-        Engine::next_midi_recording_file_name("track")
-    );
-}
-
-#[test]
 fn playback_leads_audible_cursor_and_capture_is_behind_it() {
     let (mut engine, _rx) = make_engine_with_client();
     engine.transport.transport_running = true;

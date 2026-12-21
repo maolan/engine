@@ -10,7 +10,7 @@
 //! guards the registry, which is never touched from the audio thread.
 //!
 //! Platform backends:
-//! - FreeBSD/macOS: kqueue `EVFILT_PROC | NOTE_EXIT`, one event per PID.
+//! - FreeBSD/OpenBSD/macOS: kqueue `EVFILT_PROC | NOTE_EXIT`, one event per PID.
 //!   `NOTE_EXIT` fires when the process exits; because we only ever watch our
 //!   own unreaped children, the PID cannot be reused while registered (we hold
 //!   the registration until `unwatch`/`Drop`), so there is no ABA concern.
@@ -99,7 +99,7 @@ impl ProcessWatchdog {
     }
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "macos"))]
+#[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "macos"))]
 mod imp {
     use super::{Arc, AtomicBool, Inner, Ordering};
     use std::collections::HashSet;
@@ -195,8 +195,9 @@ mod imp {
     /// host would go undetected. `proc_pidinfo` returns 0 for an exited
     /// (zombie) process, letting us close that race. FreeBSD attaches
     /// `EVFILT_PROC` to the still-existing zombie child, so the exit event
-    /// is delivered there and no probe is needed.
-    #[cfg(target_os = "freebsd")]
+    /// is delivered there and no probe is needed. OpenBSD likewise evaluates
+    /// the process filter during registration, including an existing exit.
+    #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
     fn pid_already_exited(_pid: u32) -> bool {
         false
     }
