@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "maolan-engine"
-version = "0.4.40"
+version = "0.4.41"
 dependencies = [
  "alsa",
  "arc-swap",
@@ -559,9 +559,9 @@ dependencies = [
 
 [[package]]
 name = "mixosc"
-version = "0.0.18"
+version = "0.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f1710e93b1bbe3268c124c63183a754638bc11b026105a604f26abc2393b492"
+checksum = "4bc685346aa3bd363d013494c378756be105dd6f99fdcba55a3e4b6621673d15"
 dependencies = [
  "tokio",
 ]
