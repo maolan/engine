@@ -99,8 +99,9 @@ fn add_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32]) {
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let dv = S::f32s::from_slice(simd, d);
         let sv = S::f32s::from_slice(simd, s);
@@ -113,7 +114,8 @@ fn add_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32]) {
 
 #[simd]
 fn mul_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], gain: f32) {
-    let mut chunks = dst.chunks_exact_mut(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut chunks = dst.chunks_exact_mut(len);
     for d in chunks.by_ref() {
         (S::f32s::from_slice(simd, d) * gain).store_slice(d);
     }
@@ -127,8 +129,9 @@ fn add_scaled_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32], gai
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let dv = S::f32s::from_slice(simd, d);
         let sv = S::f32s::from_slice(simd, s);
@@ -144,8 +147,9 @@ fn copy_scaled_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32], ga
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let sv = S::f32s::from_slice(simd, s);
         (sv * gain).store_slice(d);
@@ -161,8 +165,9 @@ fn add_sanitized_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32]) 
     let dst = &mut dst[..n];
     let src = &src[..n];
     let zero = S::f32s::splat(simd, 0.0);
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let dv = S::f32s::from_slice(simd, d);
         let sv = S::f32s::from_slice(simd, s);
@@ -179,8 +184,9 @@ fn copy_sanitized_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32])
     let dst = &mut dst[..n];
     let src = &src[..n];
     let zero = S::f32s::splat(simd, 0.0);
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let sv = S::f32s::from_slice(simd, s);
         sv.is_finite().select(sv, zero).store_slice(d);
@@ -193,7 +199,8 @@ fn copy_sanitized_inplace_kernel<S: Simd>(simd: S, dst: &mut [f32], src: &[f32])
 #[simd]
 fn sanitize_finite_inplace_kernel<S: Simd>(simd: S, buf: &mut [f32]) {
     let zero = S::f32s::splat(simd, 0.0);
-    let mut chunks = buf.chunks_exact_mut(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut chunks = buf.chunks_exact_mut(len);
     for b in chunks.by_ref() {
         let v = S::f32s::from_slice(simd, b);
         v.is_finite().select(v, zero).store_slice(b);
@@ -208,7 +215,8 @@ fn sanitize_finite_inplace_kernel<S: Simd>(simd: S, buf: &mut [f32]) {
 #[simd]
 fn peak_abs_kernel<S: Simd>(simd: S, buf: &[f32]) -> f32 {
     let mut acc = S::f32s::splat(simd, 0.0);
-    let mut chunks = buf.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut chunks = buf.chunks_exact(len);
     for c in chunks.by_ref() {
         acc = acc.max(S::f32s::from_slice(simd, c).abs());
     }
@@ -223,7 +231,8 @@ fn peak_abs_kernel<S: Simd>(simd: S, buf: &[f32]) -> f32 {
 fn clamp_inplace_kernel<S: Simd>(simd: S, buf: &mut [f32], min: f32, max: f32) {
     let vmin = S::f32s::splat(simd, min);
     let vmax = S::f32s::splat(simd, max);
-    let mut chunks = buf.chunks_exact_mut(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut chunks = buf.chunks_exact_mut(len);
     for b in chunks.by_ref() {
         let v = S::f32s::from_slice(simd, b);
         v.min(vmax).max(vmin).store_slice(b);
@@ -238,8 +247,9 @@ fn convert_i32_to_f32_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [f32], gai
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::i32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let v = S::i32s::from_slice(simd, s);
         (v.to_float::<S::f32s>() * gain).store_slice(d);
@@ -255,8 +265,9 @@ fn convert_i16_to_f32_kernel<S: Simd>(simd: S, src: &[i16], dst: &mut [f32], gai
     let dst = &mut dst[..n];
     let src = &src[..n];
     let half = S::i32s::LEN;
+    let len = S::i16s::LEN;
     let mut dchunks = dst.chunks_exact_mut(2 * half);
-    let mut schunks = src.chunks_exact(S::i16s::LEN);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let (lo, hi) = S::i16s::from_slice(simd, s).widen();
         (lo.to_float::<S::f32s>() * gain).store_slice(&mut d[..half]);
@@ -273,8 +284,9 @@ fn convert_i8_to_f32_kernel<S: Simd>(simd: S, src: &[i8], dst: &mut [f32], gain:
     let dst = &mut dst[..n];
     let src = &src[..n];
     let quarter = S::i32s::LEN;
+    let len = S::i8s::LEN;
     let mut dchunks = dst.chunks_exact_mut(4 * quarter);
-    let mut schunks = src.chunks_exact(S::i8s::LEN);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let (lo, hi) = S::i8s::from_slice(simd, s).widen();
         let (l0, l1) = lo.widen();
@@ -294,8 +306,9 @@ fn convert_i24_to_f32_kernel<S: Simd>(simd: S, src: &[i32], dst: &mut [f32], gai
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::f32s::LEN);
-    let mut schunks = src.chunks_exact(S::i32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let v = S::i32s::from_slice(simd, s);
         // Sign-extend the low 24 bits: shift the sign bit into place, then back arithmetically.
@@ -316,8 +329,9 @@ fn convert_f32_to_i32_kernel<S: Simd>(simd: S, src: &[f32], dst: &mut [i32], gai
     let n = dst.len().min(src.len());
     let dst = &mut dst[..n];
     let src = &src[..n];
-    let mut dchunks = dst.chunks_exact_mut(S::i32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let v = S::f32s::from_slice(simd, s) * gain;
         let ints: S::i32s = v.to_int_precise();
@@ -377,8 +391,9 @@ fn convert_f32_to_i24_kernel<S: Simd>(simd: S, src: &[f32], dst: &mut [i32], gai
     let dst = &mut dst[..n];
     let src = &src[..n];
     let mask = S::i32s::splat(simd, 0x00FF_FFFF);
-    let mut dchunks = dst.chunks_exact_mut(S::i32s::LEN);
-    let mut schunks = src.chunks_exact(S::f32s::LEN);
+    let len = S::f32s::LEN;
+    let mut dchunks = dst.chunks_exact_mut(len);
+    let mut schunks = src.chunks_exact(len);
     for (d, s) in dchunks.by_ref().zip(schunks.by_ref()) {
         let v = S::f32s::from_slice(simd, s) * gain;
         let ints: S::i32s = v.to_int_precise();

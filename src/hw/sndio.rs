@@ -131,6 +131,8 @@ impl Default for HwOptions {
             exclusive: false,
             period_frames: 1024,
             nperiods: 2,
+            input_channels: 0,
+            output_channels: 0,
             ignore_hwbuf: false,
             sync_mode: false,
             input_latency_frames: 0,
@@ -556,14 +558,24 @@ impl HwDriver {
                         channels_in,
                     );
                 } else {
-                    ports::fill_ports_from_interleaved(
+                    for frame in 0..frames {
+                        for ch in 0..channels_in {
+                            let idx = (frame * channels_in + ch) * bps;
+                            self.capture_f32_buffer[frame * channels_in + ch] = decode_sample(
+                                &self.capture_buffer[idx..idx + bps],
+                                bits,
+                                bps,
+                                le,
+                                msb,
+                            );
+                        }
+                    }
+                    ports::fill_ports_from_interleaved_buffer(
                         &self.audio_ins,
                         frames,
                         false,
-                        |ch, frame| {
-                            let idx = (frame * channels_in + ch) * bps;
-                            decode_sample(&self.capture_buffer[idx..idx + bps], bits, bps, le, msb)
-                        },
+                        &self.capture_f32_buffer[..total_in],
+                        channels_in,
                     );
                 }
             }

@@ -1,8 +1,4 @@
 use super::*;
-#[cfg(target_os = "openbsd")]
-use crate::hw::sndio::{HwDriver, HwOptions, MidiHub};
-#[cfg(target_os = "openbsd")]
-use crate::workers::sndio_worker::HwWorker;
 use crate::{
     audio::clip::AudioClip,
     audio::io::AudioIO,
