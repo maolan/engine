@@ -1,6 +1,6 @@
 [package]
 name = "maolan-engine"
-version = "0.4.40"
+version = "0.4.41"
 edition = "2024"
 description = "Audio engine for the Maolan DAW with audio/MIDI tracks, routing, export, and out-of-process CLAP/VST3/LV2 plugin support"
 documentation = "https://docs.rs/maolan-engine"
@@ -38,7 +38,7 @@ fearless_simd_macros = "0.1"
 flate2 = "1.1.11"
 maolan-plugin-protocol = { version = "0.0.21", optional = true }
 midly = { version = "0.5.3", optional = true }
-mixosc = { version = "0.0.18", default-features = false, optional = true }
+mixosc = { version = "0.0.19", default-features = false, optional = true }
 num_cpus = "1.17.0"
 oxideav-aac = { version = "0.1.7", optional = true }
 oxideav-basic = { version = "0.0.12", optional = true }
