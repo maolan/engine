@@ -60,13 +60,11 @@ use crate::hw::jack::JackRuntime;
 #[cfg(target_os = "freebsd")]
 use crate::hw::oss::{HwDriver, MidiHub};
 #[cfg(target_os = "openbsd")]
-use crate::hw::sndio::{HwDriver, HwOptions, MidiHub};
+use crate::hw::sndio::{HwDriver, MidiHub};
 #[cfg(target_os = "windows")]
 use crate::hw::wasapi::MidiHub;
 #[cfg(target_os = "windows")]
 use crate::hw::windows::HwDriver;
-#[cfg(target_os = "openbsd")]
-use crate::workers::sndio_worker::HwWorker;
 use crate::{
     history::UndoEntry,
     kind::Kind,

@@ -1,9 +1,5 @@
 use super::*;
-#[cfg(target_os = "openbsd")]
-use crate::hw::sndio::{HwDriver, HwOptions, MidiHub};
 use crate::message::{Action, PluginKind};
-#[cfg(target_os = "openbsd")]
-use crate::workers::sndio_worker::HwWorker;
 use std::path::Path;
 
 mod clap_parameters;

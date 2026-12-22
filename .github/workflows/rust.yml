@@ -112,12 +112,13 @@ jobs:
           cache-after-prepare: true
           prepare: |
             pkg install -y rustup-init pkgconf jackit
-            rustup-init -y --no-modify-path --profile minimal --default-toolchain none
-            export PATH="$CARGO_HOME/bin:$PATH"
-            rustup toolchain install nightly --profile minimal --component clippy,miri
-            rustup default nightly
           run: |
             export PATH="$CARGO_HOME/bin:$PATH"
+            if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
+              rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+            fi
+            rustup toolchain install nightly --profile minimal --component clippy,miri
+            rustup default nightly
             cargo clippy --all-targets -- -D warnings
             cargo clippy --all-targets --all-features -- -D warnings
             cargo test --all-targets

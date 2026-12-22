@@ -1,10 +1,6 @@
 use super::*;
-#[cfg(target_os = "openbsd")]
-use crate::hw::sndio::{HwDriver, HwOptions, MidiHub};
 #[cfg(feature = "midi")]
 use crate::message::{MpeExpressionPoint, MpeNoteExpression};
-#[cfg(target_os = "openbsd")]
-use crate::workers::sndio_worker::HwWorker;
 use crate::{
     message::{Action, HwMidiEvent, Message, MidiControllerData, MidiNoteData},
     midi::io::MidiEvent,

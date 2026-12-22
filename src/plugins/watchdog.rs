@@ -10,10 +10,11 @@
 //! guards the registry, which is never touched from the audio thread.
 //!
 //! Platform backends:
-//! - FreeBSD/OpenBSD/macOS: kqueue `EVFILT_PROC | NOTE_EXIT`, one event per PID.
-//!   `NOTE_EXIT` fires when the process exits; because we only ever watch our
-//!   own unreaped children, the PID cannot be reused while registered (we hold
-//!   the registration until `unwatch`/`Drop`), so there is no ABA concern.
+//! - FreeBSD/macOS: kqueue `EVFILT_PROC | NOTE_EXIT`, one event per PID.
+//! - OpenBSD: kqueue wakeups plus non-reaping `waitid` probes every 100 ms.
+//!   Because we only ever watch our own unreaped children, the PID cannot be
+//!   reused while registered (we hold the registration until `unwatch`/`Drop`),
+//!   so there is no ABA concern.
 //! - Linux: `pidfd_open(2)` + `epoll`. A readable pidfd means the child has
 //!   exited; pidfds pin the process, so PID reuse is likewise impossible.
 //! - Windows: `OpenProcess(SYNCHRONIZE)` handles waited in batches of 63 on
@@ -195,11 +196,27 @@ mod imp {
     /// host would go undetected. `proc_pidinfo` returns 0 for an exited
     /// (zombie) process, letting us close that race. FreeBSD attaches
     /// `EVFILT_PROC` to the still-existing zombie child, so the exit event
-    /// is delivered there and no probe is needed. OpenBSD likewise evaluates
-    /// the process filter during registration, including an existing exit.
-    #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
+    /// is delivered there and no probe is needed. OpenBSD does not deliver
+    /// an exit event when registration happens after the child died.
+    #[cfg(target_os = "freebsd")]
     fn pid_already_exited(_pid: u32) -> bool {
         false
+    }
+
+    #[cfg(target_os = "openbsd")]
+    fn pid_already_exited(pid: u32) -> bool {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        // OpenBSD stores the child PID in the first word of siginfo_t's union,
+        // which libc exposes as si_addr.
+        rc == 0 && info.si_signo == libc::SIGCHLD && info.si_addr as usize as u32 == pid
     }
 
     #[cfg(target_os = "macos")]
@@ -261,13 +278,15 @@ mod imp {
                     let registry = inner.registry.lock().unwrap();
                     for &pid in registry.keys() {
                         if !registered.contains(&pid) {
-                            kevent_add(
-                                kq,
-                                pid as usize,
-                                libc::EVFILT_PROC,
-                                libc::EV_ADD,
-                                libc::NOTE_EXIT,
-                            );
+                            if !cfg!(target_os = "openbsd") {
+                                kevent_add(
+                                    kq,
+                                    pid as usize,
+                                    libc::EVFILT_PROC,
+                                    libc::EV_ADD,
+                                    libc::NOTE_EXIT,
+                                );
+                            }
                             registered.insert(pid);
                             if pid_already_exited(pid) {
                                 // The process exited before we could watch it,
@@ -283,13 +302,15 @@ mod imp {
                     if let Some(reg) = inner.registry.lock().unwrap().remove(&pid) {
                         reg.bypass().store(true, Ordering::Relaxed);
                     }
-                    kevent_add(
-                        kq,
-                        pid as usize,
-                        libc::EVFILT_PROC,
-                        libc::EV_DELETE,
-                        libc::NOTE_EXIT,
-                    );
+                    if !cfg!(target_os = "openbsd") {
+                        kevent_add(
+                            kq,
+                            pid as usize,
+                            libc::EVFILT_PROC,
+                            libc::EV_DELETE,
+                            libc::NOTE_EXIT,
+                        );
+                    }
                     registered.remove(&pid);
                 }
                 let stale: Vec<u32> = registered
@@ -298,17 +319,28 @@ mod imp {
                     .filter(|pid| !inner.registry.lock().unwrap().contains_key(pid))
                     .collect();
                 for pid in stale {
-                    kevent_add(
-                        kq,
-                        pid as usize,
-                        libc::EVFILT_PROC,
-                        libc::EV_DELETE | libc::EV_RECEIPT,
-                        libc::NOTE_EXIT,
-                    );
+                    if !cfg!(target_os = "openbsd") {
+                        kevent_add(
+                            kq,
+                            pid as usize,
+                            libc::EVFILT_PROC,
+                            libc::EV_DELETE | libc::EV_RECEIPT,
+                            libc::NOTE_EXIT,
+                        );
+                    }
                     registered.remove(&pid);
                 }
             }
 
+            let poll_interval = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 100_000_000,
+            };
+            let timeout = if cfg!(target_os = "openbsd") {
+                &poll_interval as *const libc::timespec
+            } else {
+                std::ptr::null()
+            };
             let n = unsafe {
                 libc::kevent(
                     kq,
@@ -316,7 +348,7 @@ mod imp {
                     0,
                     events.as_mut_ptr(),
                     events.len() as i32,
-                    std::ptr::null(),
+                    timeout,
                 )
             };
             if n < 0 {
@@ -343,14 +375,31 @@ mod imp {
                 if let Some(reg) = inner.registry.lock().unwrap().remove(&pid) {
                     reg.bypass().store(true, Ordering::Relaxed);
                 }
-                kevent_add(
-                    kq,
-                    pid as usize,
-                    libc::EVFILT_PROC,
-                    libc::EV_DELETE | libc::EV_RECEIPT,
-                    libc::NOTE_EXIT,
-                );
+                if !cfg!(target_os = "openbsd") {
+                    kevent_add(
+                        kq,
+                        pid as usize,
+                        libc::EVFILT_PROC,
+                        libc::EV_DELETE | libc::EV_RECEIPT,
+                        libc::NOTE_EXIT,
+                    );
+                }
                 registered.remove(&pid);
+            }
+
+            #[cfg(target_os = "openbsd")]
+            {
+                let exited: Vec<u32> = registered
+                    .iter()
+                    .copied()
+                    .filter(|&pid| pid_already_exited(pid))
+                    .collect();
+                for pid in exited {
+                    if let Some(reg) = inner.registry.lock().unwrap().remove(&pid) {
+                        reg.bypass().store(true, Ordering::Relaxed);
+                    }
+                    registered.remove(&pid);
+                }
             }
         }
     }
