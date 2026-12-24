@@ -245,6 +245,7 @@ pub struct TrackRt {
     /// from `self.rt` only for the duration of one grouped render so nested
     /// groups fall back to a fresh allocation.
     pub(super) clip_render_group_scratch: Vec<Vec<f32>>,
+    pub(super) clip_render_layer_scratch: Vec<Vec<f32>>,
     /// Reusable temporary for streaming clip decode (source channel planes).
     pub(super) clip_render_stream_scratch: Vec<Vec<f32>>,
     pub(super) clip_window_scratch: Vec<Vec<f32>>,
@@ -311,6 +312,7 @@ impl TrackRt {
             plugin_delay_lines: HashMap::new(),
             clip_render_scratch: Vec::new(),
             clip_render_group_scratch: Vec::new(),
+            clip_render_layer_scratch: Vec::new(),
             clip_render_stream_scratch: Vec::new(),
             clip_window_scratch: Vec::new(),
             clip_window_bytes: Vec::new(),
@@ -417,6 +419,7 @@ pub struct TrackData {
     pub(super) midi_input_monitor: ArcSwap<Vec<bool>>,
     pub(super) midi_disk_monitor: ArcSwap<Vec<bool>>,
     pub color: Option<crate::message::TrackColor>,
+    pub content_kind: crate::message::PitchContentKind,
     pub is_folder: bool,
     pub folder_open: AtomicBool,
     pub parent_track: Option<String>,

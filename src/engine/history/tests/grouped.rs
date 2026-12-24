@@ -245,6 +245,7 @@ fn create_inverse_action_for_set_clip_pitch_correction_restores_previous_values(
         &Action::SetClipPitchCorrection {
             track_name: "t".to_string(),
             clip_index: 0,
+            layer_id: None,
             preview_name: None,
             source_name: None,
             source_offset: None,
@@ -260,6 +261,7 @@ fn create_inverse_action_for_set_clip_pitch_correction_restores_previous_values(
 
     match inverse {
         Action::SetClipPitchCorrection {
+            layer_id: None,
             track_name,
             clip_index,
             preview_name,

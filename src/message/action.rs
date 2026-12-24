@@ -151,7 +151,7 @@ pub enum Action {
     AddGroupedClip {
         track_name: String,
         kind: Kind,
-        audio_clip: Option<AudioClipData>,
+        audio_clip: Option<Box<AudioClipData>>,
         midi_clip: Option<MidiClipData>,
     },
     RemoveClip {
@@ -228,6 +228,7 @@ pub enum Action {
     SetClipPitchCorrection {
         track_name: String,
         clip_index: usize,
+        layer_id: Option<String>,
         preview_name: Option<String>,
         source_name: Option<String>,
         source_offset: Option<usize>,
@@ -326,6 +327,10 @@ pub enum Action {
     SetSessionMidiLearnBinding {
         target: SessionMidiLearnTarget,
         binding: Option<MidiLearnBinding>,
+    },
+    TrackSetContentKind {
+        track_name: String,
+        content_kind: crate::message::PitchContentKind,
     },
     TrackSetFolder {
         track_name: String,

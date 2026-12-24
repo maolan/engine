@@ -200,6 +200,7 @@ fn is_undoable_command(action: &Action) -> bool {
         | Action::TrackSetSessionSlotGroove { .. }
         | Action::TrackSetSessionSlotPlayEnabled { .. }
         | Action::TrackSetSessionSlotStopEnabled { .. }
+        | Action::TrackSetContentKind { .. }
         | Action::TrackSetFolder { .. }
         | Action::TrackSetParent { .. }
         | Action::TrackToggleFolder { .. }

@@ -1,6 +1,30 @@
 use super::*;
 
 impl Engine {
+    pub(crate) async fn handle_track_set_content_kind(&mut self, a: Action) -> bool {
+        let Action::TrackSetContentKind {
+            ref track_name,
+            content_kind,
+        } = a
+        else {
+            return false;
+        };
+        let track = match self.track_handle_or_err(track_name) {
+            Ok(track) => track,
+            Err(e) => {
+                self.notify_clients(Err(e)).await;
+                return true;
+            }
+        };
+        track.lock().content_kind = content_kind;
+        self.notify_clients(Ok(Action::TrackSetContentKind {
+            track_name: track_name.clone(),
+            content_kind,
+        }))
+        .await;
+        false
+    }
+
     pub(crate) async fn handle_track_set_folder(&mut self, a: Action) -> bool {
         let Action::TrackSetFolder {
             ref track_name,
@@ -199,6 +223,7 @@ impl Engine {
         let Action::SetClipPitchCorrection {
             ref track_name,
             clip_index,
+            ref layer_id,
             ref preview_name,
             ref source_name,
             source_offset,
@@ -215,6 +240,7 @@ impl Engine {
         self.set_clip_pitch_correction(
             track_name,
             clip_index,
+            layer_id.clone(),
             preview_name.clone(),
             source_name.clone(),
             source_offset,

@@ -317,6 +317,7 @@ impl Engine {
         &self,
         track_name: &str,
         clip_index: usize,
+        layer_id: Option<String>,
         preview_name: Option<String>,
         source_name: Option<String>,
         source_offset: Option<usize>,
@@ -329,14 +330,30 @@ impl Engine {
         if let Some(track) = self.state.lock().tracks.get(track_name) {
             let track = track.lock();
             track.audio.update_clip(clip_index, |clip| {
-                clip.pitch_correction_preview_name = preview_name;
-                clip.pitch_correction_source_name = source_name;
-                clip.pitch_correction_source_offset = source_offset;
-                clip.pitch_correction_source_length = source_length;
-                clip.pitch_correction_points = pitch_correction_points;
-                clip.pitch_correction_frame_likeness = pitch_correction_frame_likeness;
-                clip.pitch_correction_inertia_ms = pitch_correction_inertia_ms;
-                clip.pitch_correction_formant_compensation = pitch_correction_formant_compensation;
+                if let Some(layer_id) = layer_id {
+                    if let Some(layer) = clip.layers.iter_mut().find(|layer| layer.id == layer_id) {
+                        layer.clip.pitch_correction_preview_name = preview_name;
+                        layer.clip.pitch_correction_source_name = source_name;
+                        layer.clip.pitch_correction_source_offset = source_offset;
+                        layer.clip.pitch_correction_source_length = source_length;
+                        layer.clip.pitch_correction_points = pitch_correction_points;
+                        layer.clip.pitch_correction_frame_likeness =
+                            pitch_correction_frame_likeness;
+                        layer.clip.pitch_correction_inertia_ms = pitch_correction_inertia_ms;
+                        layer.clip.pitch_correction_formant_compensation =
+                            pitch_correction_formant_compensation;
+                    }
+                } else {
+                    clip.pitch_correction_preview_name = preview_name;
+                    clip.pitch_correction_source_name = source_name;
+                    clip.pitch_correction_source_offset = source_offset;
+                    clip.pitch_correction_source_length = source_length;
+                    clip.pitch_correction_points = pitch_correction_points;
+                    clip.pitch_correction_frame_likeness = pitch_correction_frame_likeness;
+                    clip.pitch_correction_inertia_ms = pitch_correction_inertia_ms;
+                    clip.pitch_correction_formant_compensation =
+                        pitch_correction_formant_compensation;
+                }
             });
             #[cfg(unix)]
             {

@@ -1,6 +1,6 @@
 [package]
 name = "maolan-engine"
-version = "0.4.41"
+version = "0.4.42"
 edition = "2024"
 description = "Audio engine for the Maolan DAW with audio/MIDI tracks, routing, export, and out-of-process CLAP/VST3/LV2 plugin support"
 documentation = "https://docs.rs/maolan-engine"
@@ -40,15 +40,15 @@ maolan-plugin-protocol = { version = "0.0.21", optional = true }
 midly = { version = "0.5.3", optional = true }
 mixosc = { version = "0.0.19", default-features = false, optional = true }
 num_cpus = "1.17.0"
-oxideav-aac = { version = "0.1.7", optional = true }
-oxideav-basic = { version = "0.0.12", optional = true }
-oxideav-core = { version = "0.1.43", optional = true }
-oxideav-flac = { version = "0.0.13", optional = true }
-oxideav-mp3 = { version = "0.1.4", optional = true }
-oxideav-mp4 = { version = "0.0.11", optional = true }
-oxideav-ogg = { version = "0.1.9", optional = true }
-oxideav-vorbis = { version = "0.0.13", optional = true }
-quick-xml = { version = "0.42.0", features = ["serialize"] }
+oxideav-aac = { version = "0.2.0", optional = true }
+oxideav-basic = { version = "0.0.13", optional = true }
+oxideav-core = { version = "0.1.44", optional = true }
+oxideav-flac = { version = "0.0.14", optional = true }
+oxideav-mp3 = { version = "0.1.5", optional = true }
+oxideav-mp4 = { version = "0.0.12", optional = true }
+oxideav-ogg = { version = "0.2.0", optional = true }
+oxideav-vorbis = { version = "0.0.14", optional = true }
+quick-xml = { version = "0.43.0", features = ["serialize"] }
 rayon = "1.12"
 rtrb = "0.4.1"
 rubato = "5.0.1"
@@ -74,7 +74,7 @@ block = "0.1.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 maolan-asio = "0.0.1"
-windows = { version = "0.62.2", features = ["Win32_Devices_Properties", "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
+windows = { version = "0.101.0", features = ["Win32_Devices_Properties", "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
 
 [target."cfg(unix)".dependencies]
 jack = "0.14.0"

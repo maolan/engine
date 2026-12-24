@@ -32,6 +32,43 @@ pub(crate) fn audio_clip_to_data(
         #[cfg(feature = "plugins")]
         plugin_graph_json: clip.plugin_graph_json.clone(),
         grouped_clips: clip.grouped_clips.iter().map(audio_clip_to_data).collect(),
+        layers: clip
+            .layers
+            .iter()
+            .map(|layer| audio_layer_to_data(clip, layer))
+            .collect(),
+        content_kind: clip.content_kind,
+        layer_manifest: clip.layer_manifest.clone(),
+    }
+}
+
+fn audio_layer_to_data(
+    parent: &crate::audio::clip::AudioClip,
+    layer: &crate::audio::clip::AudioClipLayer,
+) -> crate::message::AudioClipLayerData {
+    let start_delta = parent.start as i128 - layer.clip.start as i128;
+    let offset = if start_delta >= 0 {
+        layer.clip.offset.saturating_add(start_delta as usize)
+    } else {
+        layer
+            .clip
+            .offset
+            .saturating_sub(start_delta.unsigned_abs() as usize)
+    };
+    let mut clip = audio_clip_to_data(&layer.clip);
+    clip.start = parent.start;
+    clip.length = parent.end.saturating_sub(parent.start).max(1);
+    clip.offset = offset;
+    crate::message::AudioClipLayerData {
+        id: layer.id.clone(),
+        name: layer.name.clone(),
+        role: layer.role.clone(),
+        color: layer.color,
+        kind: layer.kind.clone(),
+        muted: layer.muted,
+        solo: layer.solo,
+        donor_point_indices: layer.donor_point_indices.clone(),
+        clip,
     }
 }
 

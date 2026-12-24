@@ -1,6 +1,120 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum CompositeClipKind {
+    Group,
+    Layer,
+}
+
+struct CompositeChildren<'a> {
+    kind: CompositeClipKind,
+    iterator: &'a mut dyn Iterator<Item = &'a crate::audio::clip::AudioClip>,
+}
+
+struct CompositeRender<'a> {
+    clip: &'a crate::audio::clip::AudioClip,
+    clip_range: (usize, usize),
+    absolute_from: usize,
+    request_len: usize,
+    children: CompositeChildren<'a>,
+}
+
 impl TrackData {
+    fn render_composite_audio_clip(
+        &mut self,
+        render: CompositeRender<'_>,
+        #[cfg(feature = "plugins")] active_clip_plugin_keys: &mut HashSet<Arc<str>>,
+        out: &mut Vec<Vec<f32>>,
+    ) -> Option<()> {
+        let CompositeRender {
+            clip,
+            clip_range: (clip_start, clip_len),
+            absolute_from,
+            request_len,
+            children: CompositeChildren { kind, iterator },
+        } = render;
+        let absolute_to = absolute_from.saturating_add(request_len);
+        let channel_count = self.audio.ins.len().max(1);
+        let mut input_blocks = match kind {
+            CompositeClipKind::Group => std::mem::take(&mut self.rt.clip_render_group_scratch),
+            CompositeClipKind::Layer => std::mem::take(&mut self.rt.clip_render_layer_scratch),
+        };
+        reset_channel_buffers(&mut input_blocks, channel_count, request_len);
+        for child in iterator {
+            let child_start = clip_start.saturating_add(child.start);
+            let child_end = child_start.saturating_add(child.end.saturating_sub(child.start));
+            if absolute_to <= child_start || absolute_from >= child_end {
+                continue;
+            }
+            let child_from = absolute_from.max(child_start);
+            let child_to = absolute_to.min(child_end);
+            let child_len = child_to.saturating_sub(child_from);
+            if child_len == 0 {
+                continue;
+            }
+            if self
+                .render_audio_clip_segment(
+                    child,
+                    clip_start,
+                    child_from,
+                    child_len,
+                    #[cfg(feature = "plugins")]
+                    active_clip_plugin_keys,
+                    out,
+                )
+                .is_some()
+            {
+                let child_blocks: &[Vec<f32>] = out;
+                let out_offset = child_from.saturating_sub(absolute_from);
+                for (channel_idx, channel) in input_blocks.iter_mut().enumerate() {
+                    let source = child_blocks
+                        .get(channel_idx)
+                        .or_else(|| child_blocks.first());
+                    if let Some(source) = source {
+                        let dest_len = channel.len().saturating_sub(out_offset);
+                        let len = dest_len.min(source.len());
+                        crate::simd::add_inplace(
+                            &mut channel[out_offset..out_offset + len],
+                            &source[..len],
+                        );
+                    }
+                }
+            }
+        }
+        Self::apply_audio_clip_fades(clip, clip_start, clip_len, absolute_from, &mut input_blocks);
+        #[cfg(feature = "plugins")]
+        if clip.plugin_graph_json.is_some() {
+            active_clip_plugin_keys.insert(self.cached_clip_plugin_runtime_key(
+                clip,
+                channel_count,
+                channel_count,
+            ));
+            match self.process_clip_plugin_runtime_segment(
+                clip,
+                &input_blocks,
+                absolute_from,
+                request_len,
+            ) {
+                Ok(processed) => {
+                    self.restore_composite_scratch(kind, input_blocks);
+                    *out = processed;
+                }
+                Err(_) => *out = input_blocks,
+            }
+            return Some(());
+        }
+        *out = input_blocks;
+        Some(())
+    }
+
+    #[cfg(feature = "plugins")]
+    fn restore_composite_scratch(&mut self, kind: CompositeClipKind, scratch: Vec<Vec<f32>>) {
+        match kind {
+            CompositeClipKind::Group => self.rt.clip_render_group_scratch = scratch,
+            CompositeClipKind::Layer => self.rt.clip_render_layer_scratch = scratch,
+        }
+    }
+
     pub(crate) fn render_audio_clip_segment_range(
         &mut self,
         clip: &crate::audio::clip::AudioClip,
@@ -20,86 +134,47 @@ impl TrackData {
             return None;
         }
 
-        if !clip.grouped_clips.is_empty() {
-            let channel_count = self.audio.ins.len().max(1);
-            // Take the group scratch for the duration of this render; nested
-            // groups then fall back to a fresh allocation (see `TrackRt`).
-            let mut input_blocks = std::mem::take(&mut self.rt.clip_render_group_scratch);
-            reset_channel_buffers(&mut input_blocks, channel_count, request_len);
-            for child in &clip.grouped_clips {
-                let child_start = clip_start.saturating_add(child.start);
-                let child_end = child_start.saturating_add(child.end.saturating_sub(child.start));
-                if absolute_to <= child_start || absolute_from >= child_end {
-                    continue;
-                }
-                let child_from = absolute_from.max(child_start);
-                let child_to = absolute_to.min(child_end);
-                let child_len = child_to.saturating_sub(child_from);
-                if child_len == 0 {
-                    continue;
-                }
-                if self
-                    .render_audio_clip_segment(
-                        child,
-                        clip_start,
-                        child_from,
-                        child_len,
-                        #[cfg(feature = "plugins")]
-                        active_clip_plugin_keys,
-                        out,
-                    )
-                    .is_some()
-                {
-                    let child_blocks: &[Vec<f32>] = out;
-                    let out_offset = child_from.saturating_sub(absolute_from);
-                    for (channel_idx, channel) in input_blocks.iter_mut().enumerate() {
-                        let source = child_blocks
-                            .get(channel_idx)
-                            .or_else(|| child_blocks.first());
-                        if let Some(source) = source {
-                            let dest_len = channel.len().saturating_sub(out_offset);
-                            let src_len = source.len();
-                            let len = dest_len.min(src_len);
-                            crate::simd::add_inplace(
-                                &mut channel[out_offset..out_offset + len],
-                                &source[..len],
-                            );
-                        }
-                    }
-                }
-            }
-            Self::apply_audio_clip_fades(
-                clip,
-                clip_start,
-                clip_len,
-                absolute_from,
-                &mut input_blocks,
-            );
-            #[cfg(feature = "plugins")]
-            if clip.plugin_graph_json.is_some() {
-                active_clip_plugin_keys.insert(self.cached_clip_plugin_runtime_key(
+        if !clip.layers.is_empty() {
+            let has_solo = clip.layers.iter().any(|layer| layer.solo);
+            let mut children = clip
+                .layers
+                .iter()
+                .filter(move |layer| !layer.muted && !layer.clip.muted && (!has_solo || layer.solo))
+                .map(|layer| &layer.clip);
+            return self.render_composite_audio_clip(
+                CompositeRender {
                     clip,
-                    channel_count,
-                    channel_count,
-                ));
-                match self.process_clip_plugin_runtime_segment(
-                    clip,
-                    &input_blocks,
+                    clip_range: (clip_start, clip_len),
                     absolute_from,
                     request_len,
-                ) {
-                    Ok(processed) => {
-                        // Keep the grown accumulation buffer for reuse.
-                        self.rt.clip_render_group_scratch = input_blocks;
-                        *out = processed;
-                    }
-                    // Keep the raw blocks already accumulated.
-                    Err(_) => *out = input_blocks,
-                }
-                return Some(());
-            }
-            *out = input_blocks;
-            return Some(());
+                    children: CompositeChildren {
+                        kind: CompositeClipKind::Layer,
+                        iterator: &mut children,
+                    },
+                },
+                #[cfg(feature = "plugins")]
+                active_clip_plugin_keys,
+                out,
+            );
+        }
+
+        if !clip.grouped_clips.is_empty() {
+            let mut children = clip.grouped_clips.iter();
+            return self.render_composite_audio_clip(
+                CompositeRender {
+                    clip,
+                    clip_range: (clip_start, clip_len),
+                    absolute_from,
+                    request_len,
+                    children: CompositeChildren {
+                        kind: CompositeClipKind::Group,
+                        iterator: &mut children,
+                    },
+                },
+                #[cfg(feature = "plugins")]
+                active_clip_plugin_keys,
+                out,
+            );
         }
 
         let playback_name = Self::clip_playback_name(clip);

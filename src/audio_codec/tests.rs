@@ -137,13 +137,10 @@ fn oxideav_decodes_aac_adts() {
                 as i16
         })
         .collect();
-    let mut encoder =
-        oxideav_aac::encoder::StreamEncoder::new(oxideav_aac::encoder::EncoderConfig {
-            sample_rate,
-            channels: 1,
-            bitrate: 128_000,
-        })
-        .expect("create AAC encoder");
+    let mut encoder = oxideav_aac::encoder::StreamEncoder::new(
+        oxideav_aac::encoder::EncoderConfig::new(sample_rate, 1, 128_000),
+    )
+    .expect("create AAC encoder");
     let bytes = encoder.encode_all(&pcm).expect("encode AAC");
     let path = std::env::temp_dir().join(format!("maolan_oxideav_aac_{}.aac", std::process::id()));
     std::fs::write(&path, bytes).expect("write AAC");
@@ -161,13 +158,10 @@ fn oxideav_decodes_aac_adts() {
 fn oxideav_decodes_aac_mp4() {
     let sample_rate = 44_100;
     let pcm = vec![0_i16; 4_096];
-    let mut encoder =
-        oxideav_aac::encoder::StreamEncoder::new(oxideav_aac::encoder::EncoderConfig {
-            sample_rate,
-            channels: 1,
-            bitrate: 128_000,
-        })
-        .expect("create AAC encoder");
+    let mut encoder = oxideav_aac::encoder::StreamEncoder::new(
+        oxideav_aac::encoder::EncoderConfig::new(sample_rate, 1, 128_000),
+    )
+    .expect("create AAC encoder");
     let adts = encoder.encode_all(&pcm).expect("encode AAC");
     let mut params = audio_codec_params("aac", 1, sample_rate, SampleFormat::S16, None);
     params.extradata = vec![0x12, 0x08];

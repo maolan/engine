@@ -31,6 +31,7 @@ pub enum PitchCorrectionDetector {
     #[default]
     Classic,
     Neural,
+    Vespa,
 }
 
 /// How pitch-corrected audio is produced for a clip. `Shift` pitch-shifts
@@ -60,6 +61,58 @@ pub fn clamp_fade_samples(fade_enabled: bool, samples: usize) -> usize {
     } else {
         samples
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PitchContentKind {
+    Vocal,
+    #[default]
+    Instrument,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct LayeredModelVersion {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct LayeredClipManifest {
+    pub models: Vec<LayeredModelVersion>,
+    pub weight_license: String,
+    #[serde(default)]
+    pub source_offset: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AudioClipLayerKind {
+    #[default]
+    Separated,
+    Harmony {
+        source_layer_id: String,
+    },
+    Residual,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct AudioClipLayerData {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub kind: AudioClipLayerKind,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub donor_point_indices: Vec<usize>,
+    pub clip: AudioClipData,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -97,6 +150,12 @@ pub struct AudioClipData {
     #[cfg(feature = "plugins")]
     pub plugin_graph_json: Option<serde_json::Value>,
     pub grouped_clips: Vec<AudioClipData>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<AudioClipLayerData>,
+    #[serde(default)]
+    pub content_kind: PitchContentKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_manifest: Option<LayeredClipManifest>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -182,6 +241,39 @@ mod tests {
                 length: 48,
                 ..AudioClipData::default()
             }],
+            content_kind: super::PitchContentKind::Vocal,
+            layer_manifest: Some(super::LayeredClipManifest {
+                models: vec![
+                    super::LayeredModelVersion {
+                        name: "vespa".to_string(),
+                        version: "0.1".to_string(),
+                    },
+                    super::LayeredModelVersion {
+                        name: "m0tet".to_string(),
+                        version: "0.1".to_string(),
+                    },
+                ],
+                weight_license: "CC BY-NC 4.0".to_string(),
+                source_offset: 0,
+            }),
+            layers: vec![super::AudioClipLayerData {
+                id: "alto-harmony-1".to_string(),
+                name: "Alto Harmony 1".to_string(),
+                role: Some("Alto".to_string()),
+                color: Some(0x80_ff_00),
+                kind: super::AudioClipLayerKind::Harmony {
+                    source_layer_id: "alto".to_string(),
+                },
+                muted: false,
+                solo: true,
+                donor_point_indices: vec![0],
+                clip: AudioClipData {
+                    name: "alto-harmony.wav".to_string(),
+                    start: 0,
+                    length: 48,
+                    ..AudioClipData::default()
+                },
+            }],
         };
 
         let value = serde_json::to_value(&clip).expect("serialize");
@@ -194,6 +286,18 @@ mod tests {
         assert_eq!(restored.plugin_graph_json, clip.plugin_graph_json);
         assert_eq!(restored.grouped_clips.len(), 1);
         assert_eq!(restored.grouped_clips[0].name, "child.wav");
+        assert_eq!(restored.layers.len(), 1);
+        assert_eq!(restored.layers[0].name, "Alto Harmony 1");
+        assert_eq!(restored.layers[0].clip.name, "alto-harmony.wav");
+        assert_eq!(
+            restored.layers[0].kind,
+            super::AudioClipLayerKind::Harmony {
+                source_layer_id: "alto".to_string(),
+            }
+        );
+        assert!(restored.layers[0].solo);
+        assert_eq!(restored.content_kind, super::PitchContentKind::Vocal);
+        assert_eq!(restored.layer_manifest.as_ref().unwrap().models.len(), 2);
         assert_eq!(restored.pitch_correction_points[0].target_midi_pitch, 61.2);
     }
 
@@ -270,6 +374,8 @@ mod tests {
         assert!(restored.source_offset.is_none());
         assert!(restored.source_length.is_none());
         assert!(restored.pitch_correction_points.is_empty());
+        assert!(restored.layers.is_empty());
+        assert!(restored.layer_manifest.is_none());
         #[cfg(feature = "plugins")]
         assert!(restored.plugin_graph_json.is_none());
     }

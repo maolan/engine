@@ -583,7 +583,7 @@ pub(super) fn dispatch_address(address: &str, mut args: OscArgs<'_>) -> Result<A
             let audio_clip = if audio_json.is_empty() {
                 None
             } else {
-                Some(parse_audio_clip_data(&audio_json)?)
+                Some(Box::new(parse_audio_clip_data(&audio_json)?))
             };
             let midi_clip = if midi_json.is_empty() {
                 None

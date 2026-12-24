@@ -26,6 +26,7 @@ impl TrackData {
             midi_input_monitor: ArcSwap::from_pointee(vec![false; io.midi_ins]),
             midi_disk_monitor: ArcSwap::from_pointee(vec![true; io.midi_ins]),
             color: None,
+            content_kind: crate::message::PitchContentKind::Instrument,
             midi_learn: Default::default(),
             is_folder,
             folder_open: AtomicBool::new(true),
