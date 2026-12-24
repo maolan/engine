@@ -257,6 +257,7 @@ pub(super) fn undoable_command_instances() -> Vec<Action> {
         Action::SetClipPitchCorrection {
             track_name: "t1".to_string(),
             clip_index: 0,
+            layer_id: None,
             preview_name: None,
             source_name: None,
             source_offset: None,

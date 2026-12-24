@@ -116,6 +116,7 @@ pub(super) fn parse_clip_pitch_correction(mut args: OscArgs<'_>) -> Result<Actio
     let json = args.next_string()?;
     if json.is_empty() {
         return Ok(Action::SetClipPitchCorrection {
+            layer_id: None,
             track_name,
             clip_index,
             preview_name: None,
@@ -173,6 +174,7 @@ pub(super) fn parse_clip_pitch_correction(mut args: OscArgs<'_>) -> Result<Actio
         })
         .unwrap_or_default();
     Ok(Action::SetClipPitchCorrection {
+        layer_id: None,
         track_name,
         clip_index,
         preview_name,

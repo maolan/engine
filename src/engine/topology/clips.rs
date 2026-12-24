@@ -15,6 +15,7 @@ impl Engine {
                         request.start.saturating_add(request.length.max(1)),
                     );
                     clip.id = request.clip_id.to_string();
+                    clip.content_kind = track.content_kind;
                     clip.offset = request.offset;
                     let max_lane = track.audio.ins.len().saturating_sub(1);
                     clip.input_channel = request.input_channel.min(max_lane);
@@ -113,6 +114,29 @@ impl Engine {
             child.fade_in_samples = 0;
             child.fade_out_samples = 0;
         }
+        clip.layers = data
+            .layers
+            .iter()
+            .map(|layer| crate::audio::clip::AudioClipLayer {
+                id: layer.id.clone(),
+                name: layer.name.clone(),
+                role: layer.role.clone(),
+                color: layer.color,
+                kind: layer.kind.clone(),
+                muted: layer.muted,
+                solo: layer.solo,
+                donor_point_indices: layer.donor_point_indices.clone(),
+                clip: Self::audio_clip_from_data(&layer.clip),
+            })
+            .collect();
+        for layer in &mut clip.layers {
+            layer.clip.gain_db = 0.0;
+            layer.clip.fade_enabled = false;
+            layer.clip.fade_in_samples = 0;
+            layer.clip.fade_out_samples = 0;
+        }
+        clip.content_kind = data.content_kind;
+        clip.layer_manifest = data.layer_manifest.clone();
         clip
     }
 
@@ -140,7 +164,7 @@ impl Engine {
         &self,
         track_name: &str,
         kind: Kind,
-        audio_clip: Option<crate::message::AudioClipData>,
+        audio_clip: Option<Box<crate::message::AudioClipData>>,
         midi_clip: Option<crate::message::MidiClipData>,
     ) {
         if let Some(track) = self.state.lock().tracks.get(track_name) {

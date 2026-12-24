@@ -95,6 +95,18 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
             })
         }
 
+        Action::TrackSetContentKind {
+            track_name,
+            content_kind: _,
+        } => {
+            let track = state.tracks.get(track_name)?;
+            let track_lock = track.lock();
+            Some(Action::TrackSetContentKind {
+                track_name: track_name.clone(),
+                content_kind: track_lock.content_kind,
+            })
+        }
+
         Action::TrackSetFolder {
             track_name,
             is_folder: _,
@@ -225,7 +237,7 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
                         Some(Action::AddGroupedClip {
                             track_name: track_name.clone(),
                             kind: Kind::Audio,
-                            audio_clip: Some(audio_clip_to_data(&clip)),
+                            audio_clip: Some(Box::new(audio_clip_to_data(&clip))),
                             midi_clip: None,
                         })
                     }
@@ -576,6 +588,7 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
             Some(Action::SetClipPitchCorrection {
                 track_name: track_name.clone(),
                 clip_index: *clip_index,
+                layer_id: None,
                 preview_name: clip.pitch_correction_preview_name.clone(),
                 source_name: clip.pitch_correction_source_name.clone(),
                 source_offset: clip.pitch_correction_source_offset,

@@ -110,6 +110,11 @@ impl Engine {
                     track.lock().color = color;
                 }
             }
+            Action::TrackSetContentKind { .. } => {
+                if Self::box_bool(self.handle_track_set_content_kind(a.clone())).await {
+                    return true;
+                }
+            }
             Action::TrackSetFolder { .. } => {
                 if Self::box_bool(self.handle_track_set_folder(a.clone())).await {
                     return true;

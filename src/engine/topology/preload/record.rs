@@ -18,6 +18,7 @@ pub(crate) fn undo_should_record(action: &Action) -> bool {
             | Action::TrackToggleMidiDiskMonitor { .. }
             | Action::TrackSetColor { .. }
             | Action::TrackSetFrozen { .. }
+            | Action::TrackSetContentKind { .. }
             | Action::TrackSetFolder { .. }
             | Action::TrackSetParent { .. }
             | Action::TrackToggleFolder { .. }

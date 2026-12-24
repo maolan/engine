@@ -1,6 +1,19 @@
 use crate::message::{DEFAULT_FADE_SAMPLES, PitchCorrectionPointData};
 use serde_json::Value;
 
+#[derive(Clone, Debug)]
+pub struct AudioClipLayer {
+    pub id: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub color: Option<u32>,
+    pub kind: crate::message::AudioClipLayerKind,
+    pub muted: bool,
+    pub solo: bool,
+    pub donor_point_indices: Vec<usize>,
+    pub clip: AudioClip,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct AudioClip {
     pub id: String,
@@ -27,6 +40,9 @@ pub struct AudioClip {
     pub pitch_correction_formant_compensation: Option<bool>,
     pub plugin_graph_json: Option<Value>,
     pub grouped_clips: Vec<AudioClip>,
+    pub layers: Vec<AudioClipLayer>,
+    pub content_kind: crate::message::PitchContentKind,
+    pub layer_manifest: Option<crate::message::LayeredClipManifest>,
 }
 
 impl AudioClip {
@@ -56,6 +72,9 @@ impl AudioClip {
             pitch_correction_formant_compensation: None,
             plugin_graph_json: None,
             grouped_clips: Vec::new(),
+            layers: Vec::new(),
+            content_kind: crate::message::PitchContentKind::Instrument,
+            layer_manifest: None,
         }
     }
 }
@@ -84,5 +103,11 @@ mod tests {
         assert!(clip.pitch_correction_points.is_empty());
         assert!(clip.plugin_graph_json.is_none());
         assert!(clip.grouped_clips.is_empty());
+        assert!(clip.layers.is_empty());
+        assert_eq!(
+            clip.content_kind,
+            crate::message::PitchContentKind::Instrument
+        );
+        assert!(clip.layer_manifest.is_none());
     }
 }
