@@ -128,6 +128,13 @@ impl Audio {
                 )
             };
             if addr != libc::MAP_FAILED {
+                if !input {
+                    // SAFETY: `addr` is a new shared mapping of `buffer_info.bytes`
+                    // writable bytes, owned by this Audio value.
+                    unsafe {
+                        std::ptr::write_bytes(addr.cast::<u8>(), 0, buffer_info.bytes as usize)
+                    };
+                }
                 map = addr;
                 mapped = true;
             }

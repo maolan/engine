@@ -1,3 +1,4 @@
+use super::kqueue::OssEvents;
 use super::{Audio, MidiHub, OSSChannel, add_to_sync_group, start_sync_group};
 use crate::audio::io::AudioIO;
 use crate::hw::common;
@@ -44,6 +45,7 @@ impl Drop for AssistGateGuard {
 pub struct HwDriver {
     capture: Audio,
     playback: Audio,
+    events: Option<OssEvents>,
     nperiods: usize,
     sync_mode: bool,
     input_latency_frames: usize,
@@ -116,6 +118,7 @@ impl HwDriver {
         Ok(Self {
             capture,
             playback,
+            events: None,
             nperiods: options.nperiods.max(1),
             sync_mode: options.sync_mode,
             input_latency_frames: options.input_latency_frames,
@@ -240,6 +243,7 @@ impl HwDriver {
         OSSChannel {
             capture: &mut self.capture,
             playback: &mut self.playback,
+            events: &mut self.events,
             stop_requested: &self.stop_requested,
         }
     }
@@ -280,7 +284,13 @@ impl HwDriver {
         // per-cycle render is silence (fill_output_buffer zeroes it when
         // !playing) and the ring is kept/-fed silent via
         // `zero_fill_hw_buffers` — no trigger ioctls on stop/resume.
-        self.playing.store(playing, Ordering::Relaxed);
+        let was_playing = self.playing.swap(playing, Ordering::Relaxed);
+        if playing
+            && !was_playing
+            && let Some(events) = self.events.as_mut()
+        {
+            events.reset();
+        }
         if !playing {
             self.playback.force_silence_now();
         }

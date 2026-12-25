@@ -112,8 +112,8 @@ impl Audio {
         }
     }
 
-    /// Port/arena fill used by the mmap duplex path, where raw device I/O is
-    /// performed by the double-buffered channel machinery instead of
+    /// Port/arena fill used by mapped and legacy duplex paths, where raw
+    /// device I/O is performed by the channel machinery instead of
     /// `read_full_period`/`write_full_period`.
     pub fn process_ports(&mut self) {
         if self.input {

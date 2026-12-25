@@ -1,10 +1,10 @@
-//! Period scheduling follows JACK's OSS double-buffer model: consume the
-//! primary capture buffer, render, and requeue output at the next period.
-//! While node workers render, the coordinator services raw device buffers,
-//! performing the I/O work JACK delegates to its channel assist thread.
+//! Matching mmap rings follow FreeBSD's kqueue example: capture events advance
+//! a ring cursor, then each period is read, rendered, and written at the same
+//! playback offset. Other configurations use JACK's OSS double-buffer model.
 
 use super::{
     Audio, DoubleBufferedChannel, convert_in_to_i32_connected, convert_out_from_i32_interleaved,
+    kqueue::OssEvents,
 };
 use std::sync::{
     Mutex,
@@ -14,11 +14,45 @@ use std::sync::{
 pub struct OSSChannel<'a> {
     pub(super) capture: &'a mut Audio,
     pub(super) playback: &'a mut Audio,
+    pub(super) events: &'a mut Option<OssEvents>,
     pub(super) stop_requested: &'a AtomicBool,
 }
 
 impl<'a> OSSChannel<'a> {
+    fn events<'b>(
+        capture: &Audio,
+        events: &'b mut Option<OssEvents>,
+    ) -> std::io::Result<&'b mut OssEvents> {
+        if events.is_none() {
+            *events = Some(OssEvents::new(capture)?);
+        }
+        Ok(events.as_mut().expect("OSS kqueue was just initialized"))
+    }
+
+    fn use_mmap_cycle(&self) -> bool {
+        self.events.as_ref().is_none_or(OssEvents::enabled)
+            && self.capture.is_mapped()
+            && self.playback.is_mapped()
+            && self.capture.buffer_info.bytes == self.playback.buffer_info.bytes
+            && self.capture.buffer_info.fragsize == self.playback.buffer_info.fragsize
+            && self.capture.frame_size() == self.playback.frame_size()
+            && self.capture.chsamples == self.playback.chsamples
+    }
+
     pub fn run_cycle(&mut self) -> std::io::Result<()> {
+        if self.use_mmap_cycle() {
+            let result = self.run_mmap_cycle();
+            if !result
+                .as_ref()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+            {
+                return result;
+            }
+            if let Some(events) = self.events.as_mut() {
+                events.disable();
+            }
+            tracing::warn!("OSS capture kqueue events unavailable; using duplex scheduling");
+        }
         if self.capture.is_mapped() || self.playback.is_mapped() {
             DuplexChannelApi::new(self.capture, self.playback, self.stop_requested)?.run_cycle()
         } else {
@@ -32,7 +66,7 @@ impl<'a> OSSChannel<'a> {
     }
 
     pub fn run_assist_step(&mut self) -> std::io::Result<bool> {
-        if !self.capture.is_mapped() && !self.playback.is_mapped() {
+        if self.use_mmap_cycle() || (!self.capture.is_mapped() && !self.playback.is_mapped()) {
             return self.run_cycle().map(|_| true);
         }
         let mut api = DuplexChannelApi::new(self.capture, self.playback, self.stop_requested)?;
@@ -49,26 +83,69 @@ impl<'a> OSSChannel<'a> {
     }
 
     pub fn run_assist_step_with_lock(&mut self, assist_lock: &Mutex<()>) -> std::io::Result<bool> {
-        if !self.capture.is_mapped() && !self.playback.is_mapped() {
-            return self.run_cycle().map(|_| true);
+        let _guard = assist_lock.lock().expect("OSS assist mutex poisoned");
+        self.run_assist_step()
+    }
+
+    fn run_mmap_cycle(&mut self) -> std::io::Result<()> {
+        self.check_config()?;
+        let period = Self::events(self.capture, self.events)?
+            .next_period(self.capture, self.stop_requested)?;
+
+        self.capture.raw_buffer.resize(period.length, 0);
+        let read = self.capture.read_map_raw(period.offset, period.length);
+        if read != period.length {
+            return Err(std::io::Error::other(format!(
+                "OSS mapped audio read was short: read {read} of {} bytes",
+                period.length
+            )));
         }
-        let mut api = DuplexChannelApi::new(self.capture, self.playback, self.stop_requested)?;
-        if api.stop_requested() {
-            return Ok(false);
-        }
+        if self
+            .capture
+            .channels
+            .iter()
+            .any(crate::hw::ports::has_audio_connections)
         {
-            let _guard = assist_lock.lock().expect("OSS assist mutex poisoned");
-            api.check_time_and_run()?;
-            if api.all_finished() {
-                return Ok(false);
-            }
+            convert_in_to_i32_connected(
+                self.capture.format,
+                self.capture.chsamples,
+                &self.capture.raw_buffer,
+                self.capture.buffer.as_mut(),
+                &self.capture.channels,
+            );
         }
-        api.sleep()?;
+        self.capture.consumed_capture_end = Some(period.end_frames);
+        self.capture.process_ports();
+        if let Some(ctx) = self.capture.inline_render.clone() {
+            ctx.render_cycle(
+                self.capture.chsamples as u32,
+                self.capture.current_read_frame(),
+            );
+        }
+        if let Some(ctx) = self.capture.inline_render.as_ref()
+            && ctx.take_stale_silence()
         {
-            let _guard = assist_lock.lock().expect("OSS assist mutex poisoned");
-            api.check_time_and_run()?;
-            Ok(!api.all_finished())
+            self.playback.write_silence_once();
         }
+
+        self.playback.process_ports();
+        self.playback.raw_buffer.resize(period.length, 0);
+        convert_out_from_i32_interleaved(
+            self.playback.format,
+            self.playback.channels.len(),
+            self.playback.chsamples,
+            self.playback.buffer.as_mut(),
+            self.playback.raw_buffer.as_mut_slice(),
+        );
+        let written = self.playback.write_map_raw(period.offset, period.length);
+        if written != period.length {
+            return Err(std::io::Error::other(format!(
+                "OSS mapped audio write was short: wrote {written} of {} bytes",
+                period.length
+            )));
+        }
+        crate::cycle_trace::mark(crate::cycle_trace::TracePoint::PlaybackMapDone);
+        Ok(())
     }
 
     pub(super) fn check_config(&self) -> std::io::Result<()> {
@@ -310,17 +387,6 @@ impl<'a> DuplexChannelApi<'a> {
         self.sleep_until(self.next_wakeup())
     }
 
-    pub(super) fn next_wakeup(&self) -> i64 {
-        self.capture
-            .channel
-            .wakeup_time(self.capture, self.capture.frame_stamp)
-            .min(
-                self.playback
-                    .channel
-                    .wakeup_time(self.playback, self.playback.frame_stamp),
-            )
-    }
-
     pub(super) fn sleep_until(&self, wake: i64) -> std::io::Result<()> {
         self.check_stop()?;
         let now = self.capture.frame_stamp.max(self.playback.frame_stamp);
@@ -339,6 +405,17 @@ impl<'a> DuplexChannelApi<'a> {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn next_wakeup(&self) -> i64 {
+        self.capture
+            .channel
+            .wakeup_time(self.capture, self.capture.frame_stamp)
+            .min(
+                self.playback
+                    .channel
+                    .wakeup_time(self.playback, self.playback.frame_stamp),
+            )
     }
 
     pub(super) fn stop_requested(&self) -> bool {
