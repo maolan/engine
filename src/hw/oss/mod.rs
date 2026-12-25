@@ -24,6 +24,7 @@ mod driver;
 pub mod freebsd;
 mod io_util;
 pub(crate) mod ioctl;
+mod kqueue;
 pub(crate) mod position;
 mod sync;
 

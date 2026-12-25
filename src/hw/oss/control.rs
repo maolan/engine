@@ -97,6 +97,30 @@ impl Audio {
         map_write(self.map, self.mapped, total, src, offset, length)
     }
 
+    pub(super) fn read_map_raw(&mut self, offset: usize, length: usize) -> usize {
+        let total = self.buffer_info.bytes.max(0) as usize;
+        map_read(
+            self.map,
+            self.mapped,
+            total,
+            &mut self.raw_buffer,
+            offset,
+            length,
+        )
+    }
+
+    pub(super) fn write_map_raw(&mut self, offset: usize, length: usize) -> usize {
+        let total = self.buffer_info.bytes.max(0) as usize;
+        map_write(
+            self.map,
+            self.mapped,
+            total,
+            Some(&mut self.raw_buffer),
+            offset,
+            length,
+        )
+    }
+
     pub(super) fn queued_samples(&self) -> i32 {
         let req = if self.input {
             ioctl::current_iptr(self.dsp.as_raw_fd())
