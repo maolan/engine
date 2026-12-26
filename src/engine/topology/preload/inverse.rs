@@ -86,6 +86,16 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
             })
         }
 
+        Action::TrackSetExtraLatency { track_name, .. } => {
+            let track = state.tracks.get(track_name)?;
+            let track_lock = track.lock();
+            Some(Action::TrackSetExtraLatency {
+                track_name: track_name.clone(),
+                input_samples: track_lock.extra_input_latency(),
+                output_samples: track_lock.extra_output_latency(),
+            })
+        }
+
         Action::TrackSetFrozen { track_name, .. } => {
             let track = state.tracks.get(track_name)?;
             let track_lock = track.lock();

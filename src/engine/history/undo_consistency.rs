@@ -192,6 +192,7 @@ fn is_undoable_command(action: &Action) -> bool {
         | Action::TrackToggleMidiInputMonitor { .. }
         | Action::TrackToggleMidiDiskMonitor { .. }
         | Action::TrackSetColor { .. }
+        | Action::TrackSetExtraLatency { .. }
         | Action::TrackSetMidiLearnBinding { .. }
         | Action::SetGlobalMidiLearnBinding { .. }
         | Action::SetSessionMidiLearnBinding { .. }

@@ -22,6 +22,22 @@ impl TrackData {
             .store(balance.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
+    pub fn extra_input_latency(&self) -> usize {
+        self.extra_input_latency.load(Ordering::Relaxed)
+    }
+
+    pub fn set_extra_input_latency(&self, samples: usize) {
+        self.extra_input_latency.store(samples, Ordering::Relaxed);
+    }
+
+    pub fn extra_output_latency(&self) -> usize {
+        self.extra_output_latency.load(Ordering::Relaxed)
+    }
+
+    pub fn set_extra_output_latency(&self, samples: usize) {
+        self.extra_output_latency.store(samples, Ordering::Relaxed);
+    }
+
     pub fn output_meter_linear(&self) -> Vec<f32> {
         self.rt.output_meter_linear_cache.clone()
     }
@@ -55,6 +71,12 @@ impl TrackData {
             rt.folder_record_tap_input_snapshots
                 .iter_mut()
                 .for_each(|buffer| buffer.fill(0.0));
+            rt.input_delay_lines
+                .iter_mut()
+                .for_each(crate::render_plan::DelayLine::clear);
+            rt.output_delay_lines
+                .iter_mut()
+                .for_each(crate::render_plan::DelayLine::clear);
             rt.clip_render_scratch
                 .iter_mut()
                 .for_each(|buffer| buffer.fill(0.0));

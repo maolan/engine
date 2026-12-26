@@ -74,8 +74,13 @@ impl TrackData {
         let record_tap_input_snapshots =
             std::mem::take(&mut self.rt.folder_record_tap_input_snapshots);
         let output_routes = std::mem::take(&mut self.rt.internal_output_routes_cache);
-        let mut delayed = std::mem::take(&mut self.rt.output_delay_scratch);
+        let mut delayed = std::mem::take(&mut self.rt.delay_scratch);
         let input_monitor = self.input_monitor();
+        let output_latency = self.extra_output_latency();
+        self.rt.output_delay_lines.resize_with(
+            self.audio.outs.len().min(audio_outputs.len()),
+            Default::default,
+        );
         let mut all_outputs_zero = true;
         for out_idx in 0..self.audio.outs.len().min(audio_outputs.len()) {
             let audio_out = self.audio.outs[out_idx].clone();
@@ -168,6 +173,14 @@ impl TrackData {
             if !wrote_output {
                 out_samples.fill(0.0);
             }
+            delayed.resize(out_samples.len(), 0.0);
+            self.rt.output_delay_lines[out_idx].process(
+                out_samples,
+                output_latency,
+                &mut delayed,
+                false,
+            );
+            Self::copy_unity_with_zero_tail(out_samples, &delayed);
 
             if capture_record_tap {
                 let tap = &mut self.rt.record_tap_outs[out_idx];
@@ -235,7 +248,7 @@ impl TrackData {
 
         self.rt.folder_record_tap_input_snapshots = record_tap_input_snapshots;
         self.rt.internal_output_routes_cache = output_routes;
-        self.rt.output_delay_scratch = delayed;
+        self.rt.delay_scratch = delayed;
         self.rt.last_render_block_silent = all_outputs_zero;
         self.audio.set_finished(true);
         self.audio.set_processing(false);

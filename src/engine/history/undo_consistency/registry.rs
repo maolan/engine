@@ -89,6 +89,11 @@ pub(super) fn undoable_command_instances() -> Vec<Action> {
             track_name: "t1".to_string(),
             color: None,
         },
+        Action::TrackSetExtraLatency {
+            track_name: "t1".to_string(),
+            input_samples: 32,
+            output_samples: 64,
+        },
         Action::TrackSetMidiLearnBinding {
             track_name: "t1".to_string(),
             target: TrackMidiLearnTarget::Volume,

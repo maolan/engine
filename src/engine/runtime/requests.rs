@@ -274,6 +274,7 @@ impl Engine {
             | Action::TrackToggleMidiInputMonitor { .. }
             | Action::TrackToggleMidiDiskMonitor { .. }
             | Action::TrackSetColor { .. }
+            | Action::TrackSetExtraLatency { .. }
             | Action::TrackSetContentKind { .. }
             | Action::TrackSetFolder { .. }
             | Action::TrackSetParent { .. }

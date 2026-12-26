@@ -20,6 +20,8 @@ impl TrackData {
             phase_inverted: AtomicBool::new(false),
             soloed: AtomicBool::new(false),
             is_master: AtomicBool::new(false),
+            extra_input_latency: AtomicUsize::new(0),
+            extra_output_latency: AtomicUsize::new(0),
             offline_random_access: AtomicBool::new(false),
             input_monitor: ArcSwap::from_pointee(vec![false; io.audio_ins]),
             disk_monitor: ArcSwap::from_pointee(vec![true; io.audio_ins]),

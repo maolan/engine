@@ -232,7 +232,9 @@ pub struct TrackRt {
     pub(super) folder_processed_midi_plugins: HashSet<PluginGraphNode>,
     pub(super) folder_clip_playback_active: bool,
     pub(super) folder_record_tap_input_snapshots: Vec<Vec<f32>>,
-    pub(super) output_delay_scratch: Vec<f32>,
+    pub(super) input_delay_lines: Vec<crate::render_plan::DelayLine>,
+    pub(super) output_delay_lines: Vec<crate::render_plan::DelayLine>,
+    pub(super) delay_scratch: Vec<f32>,
     #[cfg(feature = "plugins")]
     pub(super) plugin_graph_scratch: PluginGraphScratch,
     pub(super) plugin_delay_lines: HashMap<(usize, usize), crate::render_plan::DelayLine>,
@@ -306,7 +308,9 @@ impl TrackRt {
             folder_processed_midi_plugins: HashSet::new(),
             folder_clip_playback_active: false,
             folder_record_tap_input_snapshots: Vec::new(),
-            output_delay_scratch: vec![0.0; buffer_size],
+            input_delay_lines: Vec::new(),
+            output_delay_lines: Vec::new(),
+            delay_scratch: vec![0.0; buffer_size],
             #[cfg(feature = "plugins")]
             plugin_graph_scratch: PluginGraphScratch::default(),
             plugin_delay_lines: HashMap::new(),
@@ -411,6 +415,8 @@ pub struct TrackData {
     pub phase_inverted: AtomicBool,
     pub soloed: AtomicBool,
     pub is_master: AtomicBool,
+    pub extra_input_latency: AtomicUsize,
+    pub extra_output_latency: AtomicUsize,
     /// Set by the offline bounce worker: read clips independently of the
     /// real-time rings, so a bounce never silence-fills on a producer underrun.
     pub offline_random_access: AtomicBool,

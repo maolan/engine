@@ -305,6 +305,11 @@ pub enum Action {
         track_name: String,
         color: Option<TrackColor>,
     },
+    TrackSetExtraLatency {
+        track_name: String,
+        input_samples: usize,
+        output_samples: usize,
+    },
     TrackArmMidiLearn {
         track_name: String,
         target: TrackMidiLearnTarget,
