@@ -29,7 +29,7 @@ fn playback_leads_audible_cursor_and_capture_is_behind_it() {
     track.lock().apply_transport_sample_snapshot();
     assert_eq!(track.lock().rt.transport_sample, 1000);
     assert_eq!(engine.audible_transport_sample(), 1000);
-    assert!(engine.recording_segments_for_cycle(128).is_empty());
+    assert!(engine.recording_segments_for_cycle(128, 0).is_empty());
     engine.advance_render_clock(768);
     engine.transport.transport_sample = 1768;
     engine.prepare_task_track(&task);
@@ -37,9 +37,41 @@ fn playback_leads_audible_cursor_and_capture_is_behind_it() {
     assert_eq!(track.lock().rt.transport_sample, 1768);
     assert_eq!(engine.audible_transport_sample(), 1384);
     assert_eq!(
-        engine.recording_segments_for_cycle(128),
+        engine.recording_segments_for_cycle(128, 0),
         vec![(1256, 1384, 0)]
     );
+}
+
+#[cfg_attr(miri, ignore = "Miri isolation does not support realtime clock access")]
+#[test]
+fn track_extra_input_latency_compensates_recorded_audio() {
+    let (mut engine, _rx) = make_engine_with_client();
+    engine.transport.playing = true;
+    engine.transport.hw_output_latency_frames = 384;
+    engine.transport.hw_input_latency_frames = 128;
+    engine.transport.render_clock = Some((1000, 768));
+    engine.hw_driver_info = Some(HwDriverInfo {
+        cycle_samples: 128,
+        sample_rate: 48_000,
+        input_channels: 1,
+        output_channels: 1,
+        sample_bits: 32,
+        frame_size_bytes: 4,
+        capture_buffer_frames: 512,
+        fresh_capture: true,
+    });
+    engine.recording.record_enabled = true;
+    let mut track = Track::new("guitar".into(), 1, 1, 0, 0, 128, 48_000.0);
+    track.armed.store(true, Ordering::Relaxed);
+    track.set_extra_input_latency(64);
+    track.rt.record_tap_outs = vec![(0..128).map(|frame| frame as f32).collect()];
+    insert_track(&mut engine, track);
+
+    engine.append_recorded_cycle();
+
+    let recording = engine.recording.audio_recordings.get("guitar").unwrap();
+    assert_eq!(recording.start_sample, 1192);
+    assert_eq!(recording.current_stripe_frames, 128);
 }
 
 #[test]
@@ -52,26 +84,26 @@ fn delayed_capture_clips_startup_and_wraps_at_its_own_loop_boundary() {
     engine.transport.loop_range_samples = Some((1000, 2000));
     engine.transport.render_clock = Some((1000, 450));
     assert_eq!(
-        engine.recording_segments_for_cycle(128),
+        engine.recording_segments_for_cycle(128, 0),
         vec![(1000, 1066, 62)]
     );
     engine.transport.render_clock = Some((1000, 1480));
     assert_eq!(engine.audible_transport_sample(), 1096);
     assert_eq!(
-        engine.recording_segments_for_cycle(128),
+        engine.recording_segments_for_cycle(128, 0),
         vec![(1968, 2000, 0), (1000, 1096, 32)]
     );
     engine.transport.punch_enabled = true;
     engine.transport.punch_range_samples = Some((1010, 1080));
     assert_eq!(
-        engine.recording_segments_for_cycle(128),
+        engine.recording_segments_for_cycle(128, 0),
         vec![(1010, 1080, 42)]
     );
     // A seek starts a new preroll and cannot retain the previous loop epoch.
     engine.transport.transport_sample = 1500;
     engine.restart_render_clock();
     assert_eq!(engine.audible_transport_sample(), 1500);
-    assert!(engine.recording_segments_for_cycle(128).is_empty());
+    assert!(engine.recording_segments_for_cycle(128, 0).is_empty());
 }
 
 #[cfg(feature = "audio")]

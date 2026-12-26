@@ -63,14 +63,20 @@ impl Engine {
         )
     }
 
-    pub(crate) fn recording_segments_for_cycle(&self, frames: usize) -> Vec<(usize, usize, usize)> {
+    pub(crate) fn recording_segments_for_cycle(
+        &self,
+        frames: usize,
+        extra_input_latency: usize,
+    ) -> Vec<(usize, usize, usize)> {
         // Capture is input-latency behind the audible timeline, which is
-        // itself output-latency behind the render clock. Apply both here so
-        // live stripes, punch/loop boundaries and saved audio share a timeline.
+        // itself output-latency behind the render clock. Apply calibrated and
+        // per-track input latency here so live stripes, punch/loop boundaries
+        // and saved audio share a timeline.
         let delay = self
             .transport
             .hw_output_latency_frames
-            .saturating_add(self.transport.hw_input_latency_frames);
+            .saturating_add(self.transport.hw_input_latency_frames)
+            .saturating_add(extra_input_latency);
         let (origin, elapsed) = self
             .transport
             .render_clock

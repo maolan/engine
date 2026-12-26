@@ -71,12 +71,6 @@ impl TrackData {
             rt.folder_record_tap_input_snapshots
                 .iter_mut()
                 .for_each(|buffer| buffer.fill(0.0));
-            rt.input_delay_lines
-                .iter_mut()
-                .for_each(crate::render_plan::DelayLine::clear);
-            rt.output_delay_lines
-                .iter_mut()
-                .for_each(crate::render_plan::DelayLine::clear);
             rt.clip_render_scratch
                 .iter_mut()
                 .for_each(|buffer| buffer.fill(0.0));
@@ -130,12 +124,13 @@ impl TrackData {
         self.transport_sample_snapshot.store(Some(snapshot));
     }
 
-    /// RT task entry point: copy the shared transport snapshot into
-    /// `rt.transport_sample` for the current cycle. No-op when detached
-    /// (explicit per-block repositioning such as freeze render).
+    /// RT task entry point: copy the shared transport snapshot plus the
+    /// track's output-latency playback lead into `rt.transport_sample` for the
+    /// current cycle. No-op when detached (explicit per-block repositioning
+    /// such as freeze render).
     pub(crate) fn apply_transport_sample_snapshot(&self) {
         if let Some(snapshot) = self.transport_sample_snapshot.load_full() {
-            let sample = snapshot.load();
+            let sample = snapshot.load().saturating_add(self.extra_output_latency());
             self.rt.with_rt(|rt| rt.transport_sample = sample);
         }
     }

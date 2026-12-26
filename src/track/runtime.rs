@@ -232,9 +232,7 @@ pub struct TrackRt {
     pub(super) folder_processed_midi_plugins: HashSet<PluginGraphNode>,
     pub(super) folder_clip_playback_active: bool,
     pub(super) folder_record_tap_input_snapshots: Vec<Vec<f32>>,
-    pub(super) input_delay_lines: Vec<crate::render_plan::DelayLine>,
-    pub(super) output_delay_lines: Vec<crate::render_plan::DelayLine>,
-    pub(super) delay_scratch: Vec<f32>,
+    pub(super) output_delay_scratch: Vec<f32>,
     #[cfg(feature = "plugins")]
     pub(super) plugin_graph_scratch: PluginGraphScratch,
     pub(super) plugin_delay_lines: HashMap<(usize, usize), crate::render_plan::DelayLine>,
@@ -308,9 +306,7 @@ impl TrackRt {
             folder_processed_midi_plugins: HashSet::new(),
             folder_clip_playback_active: false,
             folder_record_tap_input_snapshots: Vec::new(),
-            input_delay_lines: Vec::new(),
-            output_delay_lines: Vec::new(),
-            delay_scratch: vec![0.0; buffer_size],
+            output_delay_scratch: vec![0.0; buffer_size],
             #[cfg(feature = "plugins")]
             plugin_graph_scratch: PluginGraphScratch::default(),
             plugin_delay_lines: HashMap::new(),
