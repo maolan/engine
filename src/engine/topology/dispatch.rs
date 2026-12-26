@@ -110,6 +110,17 @@ impl Engine {
                     track.lock().color = color;
                 }
             }
+            Action::TrackSetExtraLatency {
+                ref track_name,
+                input_samples,
+                output_samples,
+            } => {
+                if let Some(track) = self.state_snapshot.load_full().tracks.get(track_name) {
+                    let track = track.lock();
+                    track.set_extra_input_latency(input_samples);
+                    track.set_extra_output_latency(output_samples);
+                }
+            }
             Action::TrackSetContentKind { .. } => {
                 if Self::box_bool(self.handle_track_set_content_kind(a.clone())).await {
                     return true;

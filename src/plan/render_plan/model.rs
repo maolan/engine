@@ -171,7 +171,7 @@ impl DelayLine {
 
     /// Zero the line in place, keeping its length. Transport-boundary
     /// hygiene: stale delayed samples must not leak into a new run.
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.buffer.fill(0.0);
         self.pos = 0;
     }

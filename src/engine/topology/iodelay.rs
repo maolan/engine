@@ -142,6 +142,11 @@ impl Engine {
         if reports.is_empty() {
             return;
         }
+        self.notify_event(Event::IoDelayEngineLatency {
+            input_frames: self.transport.hw_input_latency_frames,
+            output_frames: self.transport.hw_output_latency_frames,
+        })
+        .await;
         for (measurement_id, report) in reports {
             self.notify_event(Event::IoDelayReport {
                 measurement_id,

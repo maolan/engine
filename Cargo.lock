@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "maolan-engine"
-version = "0.4.43"
+version = "0.4.44"
 dependencies = [
  "alsa",
  "arc-swap",
@@ -648,9 +648,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-basic"
-version = "0.0.13"
+version = "0.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "048887c9f27fe49dcaa887a87c8e95ac1a5c25e57230cbc9036a4bbfbf772c32"
+checksum = "9fb3ae5438c47fe27e5811569a8d0203e4225b88e7d9198a6c74c368fc77af37"
 dependencies = [
  "oxideav-core",
 ]
@@ -668,9 +668,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-flac"
-version = "0.0.14"
+version = "0.0.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef52a30fbf939ab9e2645ade589b202e72e211e9e2c150af02b8fb592ab839f7"
+checksum = "de1dd512b35f9ac7818a85f95d3f6823a0cda95d1e35c4b6cdee0bec842dc389"
 dependencies = [
  "oxideav-core",
  "oxideav-id3",
@@ -697,9 +697,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-mp4"
-version = "0.0.12"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e0c0963e108f6657f8d553c6002a6d6a1fa933f75e5093554dbc88612a96ff"
+checksum = "7199f452b33ada878031d874c3976289c00dba55630f3e509db2802c7ce8a423"
 dependencies = [
  "aes",
  "cbc",
@@ -718,9 +718,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-vorbis"
-version = "0.0.14"
+version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d35f45857cc041c2c4944c1c1ba51a9ff82306d396b52e3aa44624ef3a80eb1"
+checksum = "5b31c5530ab56a9973e22f8e52179fe8358feae8b36919f0dc34f49493b43976"
 dependencies = [
  "oxideav-core",
  "oxideav-ogg",
@@ -749,9 +749,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]

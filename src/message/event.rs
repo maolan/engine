@@ -148,6 +148,11 @@ pub enum Event {
         measurement_id: u64,
         report: crate::mtdm::IoDelayReport,
     },
+    /// Active device-wide calibration used as the baseline for extra latency.
+    IoDelayEngineLatency {
+        input_frames: usize,
+        output_frames: usize,
+    },
     /// Engine automation/modulator level echo. The *command* twin (GUI
     /// fader, OSC `/track/automation_level`) remains
     /// `Action::TrackAutomationLevel`.

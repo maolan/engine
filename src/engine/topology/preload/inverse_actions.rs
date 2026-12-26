@@ -183,6 +183,16 @@ pub(crate) fn undo_inverse_actions(action: &Action, state: &State) -> Option<Vec
                 actions.push(Action::TrackAddAudioOutput(track.name.clone()));
             }
 
+            let input_samples = track.extra_input_latency();
+            let output_samples = track.extra_output_latency();
+            if input_samples != 0 || output_samples != 0 {
+                actions.push(Action::TrackSetExtraLatency {
+                    track_name: track.name.clone(),
+                    input_samples,
+                    output_samples,
+                });
+            }
+
             let level = track.level();
             if level != 0.0 {
                 actions.push(Action::TrackLevel(track.name.clone(), level));
