@@ -19,7 +19,7 @@ fn track_input_passthrough_respects_input_monitor() {
 }
 
 #[test]
-fn extra_input_latency_delays_monitoring_and_record_tap() {
+fn extra_input_latency_does_not_delay_monitoring_or_record_tap() {
     let mut track = Track::new("t".to_string(), 1, 1, 0, 0, 4, 48_000.0);
     track.set_input_monitor(vec![true]);
     track.armed.store(true, Ordering::Relaxed);
@@ -31,25 +31,35 @@ fn extra_input_latency_delays_monitoring_and_record_tap() {
     let input = [1.0, 2.0, 3.0, 4.0];
     track.process_with_audio_input_blocks(&[&input]);
 
-    assert_eq!(track.last_audio_outputs()[0], [0.0, 0.0, 1.0, 2.0]);
-    assert_eq!(track.rt.record_tap_outs[0], [0.0, 0.0, 1.0, 2.0]);
+    assert_eq!(track.last_audio_outputs()[0], input);
+    assert_eq!(track.rt.record_tap_outs[0], input);
 }
 
 #[test]
-fn extra_output_latency_delays_audio_across_blocks() {
+fn extra_output_latency_advances_track_transport() {
+    let track = Track::new("t".to_string(), 1, 1, 0, 0, 4, 48_000.0);
+    let snapshot = Arc::new(crate::track::TransportSampleSnapshot::new());
+    snapshot.mirror(1000, 2000);
+    track.attach_transport_sample_snapshot(snapshot.clone());
+    track.set_extra_output_latency(32);
+
+    track.apply_transport_sample_snapshot();
+    assert_eq!(track.rt.transport_sample, 1032);
+
+    snapshot.set_use_session(true);
+    track.apply_transport_sample_snapshot();
+    assert_eq!(track.rt.transport_sample, 2032);
+}
+
+#[test]
+fn extra_output_latency_does_not_delay_audio() {
     let mut track = Track::new("t".to_string(), 1, 1, 0, 0, 4, 48_000.0);
     track.set_input_monitor(vec![true]);
     track.set_extra_output_latency(2);
-    let silence = [0.0; 4];
-    track.process_with_audio_input_blocks(&[&silence]);
+    let input = [1.0, 2.0, 3.0, 4.0];
+    track.process_with_audio_input_blocks(&[&input]);
 
-    let first = [1.0, 2.0, 3.0, 4.0];
-    track.process_with_audio_input_blocks(&[&first]);
-    assert_eq!(track.last_audio_outputs()[0], [0.0, 0.0, 1.0, 2.0]);
-
-    let second = [5.0, 6.0, 7.0, 8.0];
-    track.process_with_audio_input_blocks(&[&second]);
-    assert_eq!(track.last_audio_outputs()[0], [3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(track.last_audio_outputs()[0], input);
 }
 
 #[test]

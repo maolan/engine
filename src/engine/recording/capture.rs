@@ -23,7 +23,7 @@ impl Engine {
             if frames == 0 {
                 continue;
             }
-            let segments = self.recording_segments_for_cycle(frames);
+            let segments = self.recording_segments_for_cycle(frames, track.extra_input_latency());
             // The discard counter is global to the take; every armed track
             // shares the same take timeline, so consume it once (from the
             // first track's pass) and reuse the same skips for the rest.

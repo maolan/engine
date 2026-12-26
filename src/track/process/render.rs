@@ -196,21 +196,6 @@ impl TrackData {
             disk_monitor,
             self.rt.clip_playback_enabled
         );
-        let input_latency = self.extra_input_latency();
-        self.rt
-            .input_delay_lines
-            .resize_with(audio_inputs.len(), Default::default);
-        let mut delayed = std::mem::take(&mut self.rt.delay_scratch);
-        for (input, line) in audio_inputs
-            .iter_mut()
-            .zip(self.rt.input_delay_lines.iter_mut())
-        {
-            delayed.resize(input.len(), 0.0);
-            line.process(input, input_latency, &mut delayed, false);
-            Self::copy_unity_with_zero_tail(input, &delayed);
-        }
-        self.rt.delay_scratch = delayed;
-
         let record_tap_active = self.armed() && self.rt.record_tap_enabled;
         {
             let snapshots = &mut self.rt.folder_record_tap_input_snapshots;
