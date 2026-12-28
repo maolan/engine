@@ -163,6 +163,7 @@ pub(super) fn parse_clip_pitch_correction(mut args: OscArgs<'_>) -> Result<Actio
             arr.iter()
                 .filter_map(|p| {
                     Some(PitchCorrectionPointData {
+                        note_id: p.get("note_id").and_then(|value| value.as_u64()),
                         start_sample: p.get("start_sample")?.as_u64()? as usize,
                         length_samples: p.get("length_samples")?.as_u64()? as usize,
                         detected_midi_pitch: p.get("detected_midi_pitch")?.as_f64()? as f32,
