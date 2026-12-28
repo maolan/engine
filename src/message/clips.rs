@@ -1,5 +1,7 @@
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PitchCorrectionPointData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<u64>,
     pub start_sample: usize,
     pub length_samples: usize,
     pub detected_midi_pitch: f32,
@@ -31,6 +33,7 @@ pub enum PitchCorrectionDetector {
     #[default]
     Classic,
     Neural,
+    BasicPitch,
     Vespa,
 }
 
@@ -222,6 +225,7 @@ mod tests {
             source_offset: Some(4),
             source_length: Some(88),
             pitch_correction_points: vec![PitchCorrectionPointData {
+                note_id: None,
                 start_sample: 7,
                 length_samples: 11,
                 detected_midi_pitch: 60.1,
@@ -332,6 +336,7 @@ mod tests {
     #[test]
     fn pitch_correction_point_data_serde_round_trips() {
         let point = PitchCorrectionPointData {
+            note_id: None,
             start_sample: 10,
             length_samples: 20,
             detected_midi_pitch: 57.5,

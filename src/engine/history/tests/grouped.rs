@@ -140,6 +140,7 @@ fn create_inverse_action_for_remove_grouped_audio_clip_preserves_child_metadata(
     child.pitch_correction_source_length = Some(24);
     child.pitch_correction_preview_name = Some("preview.wav".to_string());
     child.pitch_correction_points = vec![crate::message::PitchCorrectionPointData {
+        note_id: None,
         start_sample: 1,
         length_samples: 2,
         detected_midi_pitch: 60.0,
@@ -229,6 +230,7 @@ fn create_inverse_action_for_set_clip_pitch_correction_restores_previous_values(
     clip.pitch_correction_source_offset = Some(12);
     clip.pitch_correction_source_length = Some(96);
     clip.pitch_correction_points = vec![crate::message::PitchCorrectionPointData {
+        note_id: None,
         start_sample: 4,
         length_samples: 32,
         detected_midi_pitch: 60.2,
