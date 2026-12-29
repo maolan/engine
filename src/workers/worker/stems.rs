@@ -15,9 +15,19 @@ impl Worker {
     pub(super) async fn render_offline_stems_bounce(&self, job: OfflineStemsBounceWork) {
         // Resolve every target before creating files so a bad name fails
         // the whole job without leaving partial output behind.
-        let mut targets: Vec<(&OfflineBounceStem, TrackHandle, usize, u32)> =
+        let mut targets: Vec<(&OfflineBounceStem, Option<TrackHandle>, usize, u32)> =
             Vec::with_capacity(job.stems.len());
         for stem in &job.stems {
+            if job.mixdown_hw_out_ports.is_some()
+                && stem.track_name == crate::message::MIXDOWN_BOUNCE_TRACK_KEY
+            {
+                let channels = job.mixdown_hw_out_ports.as_ref().map_or(1, Vec::len);
+                let engine_rate = job.state.tracks.values().next().map_or(48_000, |handle| {
+                    handle.lock().sample_rate.round().max(1.0) as u32
+                });
+                targets.push((stem, None, channels.max(1), engine_rate));
+                continue;
+            }
             let Some(handle) = job.state.tracks.get(&stem.track_name).cloned() else {
                 crate::report_error(
                     self.tx
@@ -36,7 +46,7 @@ impl Worker {
                     t.sample_rate.round().max(1.0) as u32,
                 )
             };
-            targets.push((stem, handle, channels, engine_rate));
+            targets.push((stem, Some(handle), channels, engine_rate));
         }
         if targets.is_empty() {
             crate::report_error(
@@ -53,11 +63,8 @@ impl Worker {
             .iter()
             .map(|(_, handle, _, _)| {
                 handle
-                    .lock()
-                    .audio
-                    .outs
-                    .first()
-                    .map(|io| io.buffer_size())
+                    .as_ref()
+                    .and_then(|handle| handle.lock().audio.outs.first().map(|io| io.buffer_size()))
                     .unwrap_or(0)
             })
             .max()
@@ -69,7 +76,9 @@ impl Worker {
         // this pass, including ancestor folders; post-fader stems are exact.
         let mut restore_faders: Vec<(TrackHandle, f32, f32)> = Vec::new();
         for (stem, handle, _, _) in &targets {
-            if !stem.apply_fader {
+            if !stem.apply_fader
+                && let Some(handle) = handle
+            {
                 let mut t = handle.lock();
                 let originals = Self::prepare_track_for_freeze_render(&mut t);
                 restore_faders.push((handle.clone(), originals.0, originals.1));
@@ -130,11 +139,18 @@ impl Worker {
         }
 
         let plan_collector = basedrop::Collector::new();
-        let render_plan = crate::render_plan::RenderPlan::compile(&job.state, &[], &[], block_size);
+        let render_plan = if job.mixdown_hw_out_ports.is_some() {
+            crate::render_plan::RenderPlan::compile(&job.state, &[], &job.hw_outputs, block_size)
+        } else {
+            crate::render_plan::RenderPlan::compile(&job.state, &[], &[], block_size)
+        };
         // Union of every target's dependency nodes, in plan order, so one
         // pass renders exactly the graph the stems need.
-        let mut required = vec![false; render_plan.nodes.len()];
+        let mut required = vec![job.mixdown_hw_out_ports.is_some(); render_plan.nodes.len()];
         for (_, handle, _, _) in &targets {
+            let Some(handle) = handle else {
+                continue;
+            };
             for node in render_plan.nodes_for_track_output(handle) {
                 required[node as usize] = true;
             }
@@ -266,6 +282,9 @@ impl Worker {
                 if stem.automation_lanes.is_empty() {
                     continue;
                 }
+                let Some(handle) = handle else {
+                    continue;
+                };
                 let mut t = handle.lock();
                 Self::apply_freeze_automation_at_sample(
                     &mut t,
@@ -285,7 +304,7 @@ impl Worker {
                 let block = &mut scratch[idx];
                 block.clear();
                 block.reserve(frames * channels);
-                {
+                if let Some(handle) = handle {
                     let t = handle.lock();
                     let outs = t.last_audio_outputs();
                     for i in 0..frames {
@@ -296,6 +315,22 @@ impl Worker {
                                     .copied()
                                     .unwrap_or(0.0),
                             );
+                        }
+                    }
+                } else if let Some(selected_ports) = &job.mixdown_hw_out_ports {
+                    for i in 0..frames {
+                        for port in selected_ports {
+                            let sample = render_plan
+                                .hw_out_map
+                                .get(*port)
+                                .map(|(buffer, _)| {
+                                    // Safety: the parallel offline render has
+                                    // joined every writer for this block.
+                                    let arena = unsafe { render_plan.buffer(*buffer) };
+                                    arena.get(i).copied().unwrap_or(0.0)
+                                })
+                                .unwrap_or(0.0);
+                            block.push(sample);
                         }
                     }
                 }

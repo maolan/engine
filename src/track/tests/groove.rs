@@ -3,16 +3,21 @@ use super::*;
 #[test]
 #[cfg_attr(miri, ignore = "Timestretch DSP uses platform FFI unsupported by Miri")]
 fn audio_groove_renders_buffered_clip() {
-    let mut track = Track::new("t".to_string(), 1, 1, 0, 0, 256, 48_000.0);
+    check_buffered_audio_groove(1);
+    check_buffered_audio_groove(2);
+}
+
+fn check_buffered_audio_groove(channels: usize) {
+    let mut track = Track::new("t".to_string(), channels, channels, 0, 0, 256, 48_000.0);
     let samples = (0..24_000)
-        .map(|index| (index as f32 * 0.01).sin())
+        .flat_map(|index| {
+            let sample = (index as f32 * 0.01).sin();
+            [sample, -sample].into_iter().take(channels)
+        })
         .collect();
     track.insert_audio_clip_buffer_for_test(
         "clip.wav",
-        Arc::new(AudioClipBuffer::Buffered {
-            channels: 1,
-            samples,
-        }),
+        Arc::new(AudioClipBuffer::Buffered { channels, samples }),
     );
     let mut clip = AudioClip::new("clip.wav".to_string(), 0, 12_000);
     clip.id = "grooved".to_string();
@@ -45,7 +50,16 @@ fn audio_groove_renders_buffered_clip() {
         )
         .expect("second grooved block");
 
-    assert_eq!(out.len(), 1);
+    assert_eq!(out.len(), channels);
+    if channels == 2 {
+        assert_eq!(out[1].len(), 256);
+        assert!(
+            out[0]
+                .iter()
+                .zip(&out[1])
+                .all(|(left, right)| *left == -*right)
+        );
+    }
     assert_eq!(out[0].len(), 256);
     assert!(out[0].iter().all(|sample| sample.is_finite()));
     assert!(out[0].iter().any(|sample| sample.abs() > f32::EPSILON));

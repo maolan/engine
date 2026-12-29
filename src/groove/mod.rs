@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 mod agr;
+mod anchored;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GrooveNote {
@@ -157,7 +158,25 @@ impl GrooveSettings {
     }
 
     pub fn source_sample(&self, sample: f64, grid_samples: f64, seed: &str) -> f64 {
-        (sample - self.offset_at_sample(sample, grid_samples, seed)).max(0.0)
+        if grid_samples <= 0.0 || !grid_samples.is_finite() {
+            return sample.max(0.0);
+        }
+        let sample = sample.max(0.0);
+        let mut grid_index = (sample / grid_samples).floor() as i64;
+        loop {
+            let from = grid_index as f64 * grid_samples
+                + self.offset_at_grid(grid_index, grid_samples, seed);
+            let to = (grid_index + 1) as f64 * grid_samples
+                + self.offset_at_grid(grid_index + 1, grid_samples, seed);
+            if sample < from {
+                grid_index -= 1;
+            } else if sample >= to {
+                grid_index += 1;
+            } else {
+                let fraction = (sample - from) / (to - from).max(grid_samples * 0.25);
+                return (grid_index as f64 * grid_samples + fraction * grid_samples).max(0.0);
+            }
+        }
     }
 
     pub fn tempo_at_grid(&self, grid_index: i64, grid_samples: f64, seed: &str) -> f64 {
@@ -212,109 +231,43 @@ pub struct LiveGrooveShifterConfig {
     pub source_offset: usize,
 }
 
+struct GrooveChannel {
+    seed: String,
+    interval: Vec<f32>,
+    interval_start: i64,
+}
+
 pub struct LiveGrooveShifter {
-    sessions: Vec<timestretch::StreamSession>,
-    settings: GrooveSettings,
-    bpm: f64,
-    seeds: Vec<String>,
-    sample_rate: u32,
-    epoch_origin: usize,
-    next_output_frame: usize,
-    next_grid_index: i64,
-    next_command_id: u64,
+    config: LiveGrooveShifterConfig,
+    grid: f64,
+    channels: Vec<GrooveChannel>,
     rendered: Vec<Vec<f32>>,
-    source_samples: Vec<f32>,
-    output_samples: Vec<f32>,
+    source: Vec<f32>,
 }
 
 impl LiveGrooveShifter {
-    pub fn new(config: LiveGrooveShifterConfig, output_frame: usize) -> Result<Self, String> {
-        let LiveGrooveShifterConfig {
-            sample_rate,
-            channels,
-            settings,
-            bpm,
-            seed,
-            clip_start,
-            source_offset,
-        } = config;
-        let channels = channels.clamp(1, 2);
-        let sample_rate = sample_rate.clamp(32_000, 192_000) as u32;
-        let grid_samples = settings.grid_samples(f64::from(sample_rate), bpm);
-        let local_output = output_frame.saturating_sub(clip_start) as f64;
-        let grid_index = (local_output / grid_samples).floor() as i64;
-        let seeds = (0..channels)
-            .map(|channel| format!("{seed}:groove-channel-{channel}"))
-            .collect::<Vec<_>>();
-        let mut sessions = Vec::with_capacity(channels);
-        for seed in &seeds {
-            let tempo = settings.tempo_at_grid(grid_index, grid_samples, seed);
-            let config = timestretch::SessionConfig {
-                source_sample_rate: sample_rate,
-                output_sample_rate: sample_rate,
-                channels: 1,
-                source_access: timestretch::SourceAccess::Seekable,
-                parameters: timestretch::Parameters::keylock(
-                    timestretch::TempoRate::new(tempo).map_err(|error| error.to_string())?,
-                ),
-                max_commands: 4096,
-                ..timestretch::SessionConfig::default()
-            };
-            let mut session = timestretch::StreamSession::prepare(config)
-                .map_err(|error| error.to_string())?
-                .activate();
-            let source_frame = source_offset.saturating_add(
-                settings
-                    .source_sample(local_output, grid_samples, seed)
-                    .round() as usize,
-            );
-            session
-                .seek(source_frame as u64)
-                .map_err(|error| error.to_string())?;
-            sessions.push(session);
-        }
-        Ok(Self {
-            sessions,
-            settings,
-            bpm,
-            seeds,
-            sample_rate,
-            epoch_origin: output_frame,
-            next_output_frame: output_frame,
-            next_grid_index: grid_index + 1,
-            next_command_id: 1,
-            rendered: vec![Vec::new(); channels],
-            source_samples: Vec::new(),
-            output_samples: Vec::new(),
-        })
-    }
-
-    fn schedule_until(&mut self, output_end: usize) -> Result<(), String> {
-        let grid_samples = self
+    pub fn new(config: LiveGrooveShifterConfig, _output_frame: usize) -> Result<Self, String> {
+        let grid = config
             .settings
-            .grid_samples(f64::from(self.sample_rate), self.bpm);
-        while (self.next_grid_index as f64 * grid_samples) < output_end as f64 {
-            let boundary = (self.next_grid_index as f64 * grid_samples).round() as usize;
-            let at_output_frame = boundary.saturating_sub(self.epoch_origin) as u64;
-            for (session, seed) in self.sessions.iter_mut().zip(&self.seeds) {
-                let tempo = self
-                    .settings
-                    .tempo_at_grid(self.next_grid_index, grid_samples, seed);
-                session
-                    .schedule(
-                        self.next_command_id,
-                        at_output_frame,
-                        timestretch::Parameters::keylock(
-                            timestretch::TempoRate::new(tempo)
-                                .map_err(|error| error.to_string())?,
-                        ),
-                    )
-                    .map_err(|error| error.to_string())?;
-            }
-            self.next_command_id += 1;
-            self.next_grid_index += 1;
+            .grid_samples(config.sample_rate as f64, config.bpm);
+        if !grid.is_finite() || grid < 1.0 {
+            return Err("Invalid audio groove grid".into());
         }
-        Ok(())
+        let count = config.channels.clamp(1, 2);
+        let channels = (0..count)
+            .map(|channel| GrooveChannel {
+                seed: format!("{}:groove-channel-{channel}", config.seed),
+                interval: Vec::new(),
+                interval_start: 0,
+            })
+            .collect();
+        Ok(Self {
+            config,
+            grid,
+            channels,
+            rendered: vec![Vec::new(); count],
+            source: Vec::new(),
+        })
     }
 
     pub fn render<F>(
@@ -326,59 +279,64 @@ impl LiveGrooveShifter {
     where
         F: FnMut(usize, usize, &mut [f32]),
     {
-        if request_start_frame != self.next_output_frame {
-            return Err("Groove renderer requires a transport reset".to_string());
-        }
-        for channel in &mut self.rendered {
-            channel.clear();
-            channel.resize(frames, 0.0);
-        }
-        self.schedule_until(
-            self.epoch_origin
-                .saturating_add(frames)
-                .saturating_add(65_536),
-        )?;
-        for (channel, session) in self.sessions.iter_mut().enumerate() {
+        let local = request_start_frame.saturating_sub(self.config.clip_start) as i64;
+        for (index, channel) in self.channels.iter_mut().enumerate() {
+            let output = &mut self.rendered[index];
+            output.resize(frames, 0.0);
+            let anchor = |slot: usize| {
+                let source = slot as f64 * self.grid;
+                (source
+                    + self
+                        .config
+                        .settings
+                        .offset_at_grid(slot as i64, self.grid, &channel.seed))
+                .round() as i64
+            };
             let mut written = 0;
-            let mut idle_cycles = 0;
             while written < frames {
-                if let Some(request) = session.source_request() {
-                    self.source_samples.resize(request.frames, 0.0);
-                    fill_input(
-                        request.start_frame as usize,
-                        channel,
-                        &mut self.source_samples,
-                    );
-                    session
-                        .supply(request, &self.source_samples)
-                        .map_err(|error| error.to_string())?;
-                }
-                session.advance(16_384);
-                self.output_samples.resize(frames - written, 0.0);
-                let stamp = session
-                    .read_output(&mut self.output_samples)
-                    .map_err(|error| error.to_string())?;
-                if stamp.frames == 0 {
-                    idle_cycles += 1;
-                    if idle_cycles > 128 {
-                        return Err("Groove renderer made no progress".to_string());
+                let position = local + written as i64;
+                let offset = position - channel.interval_start;
+                if offset < 0 || offset as usize >= channel.interval.len() {
+                    let mut slot = (position as f64 / self.grid) as usize;
+                    while slot > 0 && anchor(slot) > position {
+                        slot -= 1;
                     }
-                    continue;
+                    let start = anchor(slot);
+                    if position < start {
+                        let count = (frames - written).min((start - position) as usize);
+                        output[written..written + count].fill(0.0);
+                        written += count;
+                        continue;
+                    }
+                    while anchor(slot + 1) <= position {
+                        slot += 1;
+                    }
+                    channel.interval_start = anchor(slot);
+                    let end = anchor(slot + 1);
+                    let source_start = (slot as f64 * self.grid).round() as usize;
+                    let source_end = ((slot + 1) as f64 * self.grid).round() as usize;
+                    self.source.resize(source_end - source_start, 0.0);
+                    fill_input(
+                        self.config.source_offset.saturating_add(source_start),
+                        index,
+                        &mut self.source,
+                    );
+                    channel
+                        .interval
+                        .resize((end - channel.interval_start) as usize, 0.0);
+                    anchored::stretch_anchored(
+                        &self.source,
+                        &mut channel.interval,
+                        self.config.sample_rate,
+                    );
                 }
-                idle_cycles = 0;
-                self.rendered[channel][written..written + stamp.frames]
-                    .copy_from_slice(&self.output_samples[..stamp.frames]);
-                written += stamp.frames;
-                session
-                    .acknowledge(
-                        stamp
-                            .consumed(stamp.frames)
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .map_err(|error| error.to_string())?;
+                let offset = (position - channel.interval_start) as usize;
+                let count = (frames - written).min(channel.interval.len() - offset);
+                output[written..written + count]
+                    .copy_from_slice(&channel.interval[offset..offset + count]);
+                written += count;
             }
         }
-        self.next_output_frame = request_start_frame.saturating_add(frames);
         Ok(&self.rendered)
     }
 }
@@ -414,7 +372,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Timestretch DSP interpretation exceeds one minute")]
     fn random_latency_differs_between_stereo_channels() {
         let mut shifter = LiveGrooveShifter::new(
             LiveGrooveShifterConfig {
@@ -448,7 +405,114 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Timestretch DSP interpretation exceeds one minute")]
+    #[cfg_attr(miri, ignore = "Anchored groove rendering hangs under Miri")]
+    fn repeated_four_beat_groove_preserves_exact_grid_mapping() {
+        let offsets = [
+            0.007559367715617715,
+            0.02226575507825507,
+            -0.005608454045954046,
+            0.0102938727938728,
+            0.0055249438061937,
+            0.0186082147019646,
+            0.0181958666333666,
+            0.0331155823343323,
+            0.0016114094239095,
+            0.0153781114718616,
+            0.0121040417915417,
+            0.028219696969697,
+            0.006239593739594,
+            0.020006295787546,
+            0.0189958479020977,
+            0.036819690725941,
+        ];
+        let template = GrooveTemplate {
+            name: "test".to_string(),
+            length_beats: 4.0,
+            notes: offsets
+                .iter()
+                .enumerate()
+                .map(|(index, offset)| GrooveNote {
+                    time_beats: index as f64 / 4.0 + offset,
+                    velocity: 100.0,
+                })
+                .collect(),
+        };
+        let settings = GrooveSettings {
+            template: Some(Box::new(template)),
+            ..GrooveSettings::default()
+        };
+        let grid = settings.grid_samples(48_000.0, 198.0);
+        let mut shifter = LiveGrooveShifter::new(
+            LiveGrooveShifterConfig {
+                sample_rate: 48_000,
+                channels: 1,
+                settings,
+                bpm: 198.0,
+                seed: "clip".to_string(),
+                clip_start: 0,
+                source_offset: 0,
+            },
+            0,
+        )
+        .expect("shifter");
+        let mut output = Vec::new();
+        for block in 0..455 {
+            let rendered = shifter
+                .render(block * 1024, 1024, |start, _, samples| {
+                    samples.fill(0.0);
+                    for grid_index in 0..128 {
+                        let impulse = (grid_index as f64 * grid).round() as usize;
+                        if impulse >= start && impulse < start + samples.len() {
+                            samples[impulse - start] = 1.0;
+                        }
+                    }
+                })
+                .expect("render");
+            output.extend_from_slice(&rendered[0]);
+        }
+        let starts: Vec<_> = output
+            .iter()
+            .enumerate()
+            .filter(|(_, sample)| **sample != 0.0)
+            .map(|(frame, _)| frame)
+            .collect();
+        let expected: Vec<_> = (0..128)
+            .map(|i| ((i as f64 + offsets[i % 16] * 4.0) * grid).round() as usize)
+            .collect();
+        assert_eq!(starts, expected);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Anchored groove rendering hangs under Miri")]
+    fn seeking_into_a_trimmed_clip_matches_continuous_playback() {
+        let start = 40_321;
+        let config = || LiveGrooveShifterConfig {
+            sample_rate: 44_100,
+            channels: 1,
+            settings: GrooveSettings {
+                random: 75.0,
+                ..GrooveSettings::default()
+            },
+            bpm: 137.0,
+            seed: "take".into(),
+            clip_start: start,
+            source_offset: 9_123,
+        };
+        let fill = |from: usize, _: usize, samples: &mut [f32]| {
+            assert!(from >= 9_123);
+            for (i, sample) in samples.iter_mut().enumerate() {
+                *sample = ((from + i) as f32 * 0.05).sin();
+            }
+        };
+        let mut full = LiveGrooveShifter::new(config(), start).unwrap();
+        let reference = full.render(start, 25_000, fill).unwrap();
+        let seek = start + 12_345;
+        let mut resumed = LiveGrooveShifter::new(config(), seek).unwrap();
+        let block = resumed.render(seek, 8_192, fill).unwrap();
+        assert_eq!(block[0], reference[0][12_345..12_345 + 8_192]);
+    }
+
+    #[test]
     fn live_groove_renders_finite_sequential_blocks() {
         let mut shifter = LiveGrooveShifter::new(
             LiveGrooveShifterConfig {

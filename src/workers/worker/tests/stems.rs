@@ -59,6 +59,66 @@ fn stem_output(
 }
 
 #[cfg_attr(
+    miri,
+    ignore = "Offline mixdown test uses filesystem I/O, which Miri isolation does not support"
+)]
+#[tokio::test]
+async fn process_offline_mixdown_bounce_sums_selected_hardware_outputs() {
+    let (_rx_unused_tx, rx_unused) = channel(1);
+    let (tx, _out_rx) = channel(32);
+    let worker = Worker {
+        id: 6,
+        rx: rx_unused,
+        tx,
+        realtime_priority: 0,
+    };
+    let track_a = Arc::new(stems_test_track("mix_a", 0.5, 0.0));
+    let track_b = Arc::new(stems_test_track("mix_b", 0.5, -6.0));
+    let hw_left = Arc::new(crate::audio::io::AudioIO::new(64));
+    let hw_right = Arc::new(crate::audio::io::AudioIO::new(64));
+    for track in [&track_a, &track_b] {
+        crate::audio::io::AudioIO::connect(&track.lock().audio.outs[0], &hw_left);
+        crate::audio::io::AudioIO::connect(&track.lock().audio.outs[1], &hw_right);
+    }
+    let mut state = State::default();
+    state.tracks.insert(track_a.name.clone(), track_a);
+    state.tracks.insert(track_b.name.clone(), track_b);
+    let output = unique_temp_wav("mixdown");
+    let job = crate::message::OfflineStemsBounceWork {
+        state: Arc::new(state.lock().snapshot()),
+        stems: vec![crate::message::OfflineBounceStem {
+            track_name: crate::message::MIXDOWN_BOUNCE_TRACK_KEY.to_string(),
+            start_sample: 0,
+            length_samples: 128,
+            sample_rate: 48_000,
+            limiter_ceiling: None,
+            automation_lanes: vec![],
+            apply_fader: true,
+            outputs: vec![stem_output(
+                &output,
+                crate::wav_stream::WavBitDepth::Float32,
+            )],
+        }],
+        mixdown_hw_out_ports: Some(vec![0, 1]),
+        hw_outputs: vec![hw_left, hw_right],
+        tempo_bpm: 120.0,
+        tsig_num: 4,
+        tsig_denom: 4,
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    worker.process_offline_stems_bounce(job).await;
+    let samples = read_wav_f32_payload(&output);
+    let expected = 0.5 + 10.0_f32.powf(-6.0 / 20.0) * 0.5;
+    assert_eq!(samples.len(), 128 * 2);
+    assert!(
+        samples
+            .iter()
+            .all(|sample| (sample - expected).abs() < 1.0e-5)
+    );
+    let _ = std::fs::remove_file(output);
+}
+
+#[cfg_attr(
     all(miri, any(target_os = "freebsd", target_os = "macos")),
     ignore = "Tokio runtime uses kqueue, which Miri does not support on FreeBSD or macOS"
 )]
@@ -120,6 +180,8 @@ async fn process_offline_stems_bounce_captures_every_track_in_one_pass() {
                 )],
             },
         ],
+        mixdown_hw_out_ports: None,
+        hw_outputs: vec![],
         tempo_bpm: 120.0,
         tsig_num: 4,
         tsig_denom: 4,
@@ -228,6 +290,8 @@ async fn process_offline_stems_bounce_resamples_and_converts_bit_depth() {
             apply_fader: true,
             outputs: vec![stem_output(&output, crate::wav_stream::WavBitDepth::Int16)],
         }],
+        mixdown_hw_out_ports: None,
+        hw_outputs: vec![],
         tempo_bpm: 120.0,
         tsig_num: 4,
         tsig_denom: 4,
@@ -308,6 +372,8 @@ async fn process_offline_stems_bounce_errors_when_track_is_missing() {
                 crate::wav_stream::WavBitDepth::Float32,
             )],
         }],
+        mixdown_hw_out_ports: None,
+        hw_outputs: vec![],
         tempo_bpm: 120.0,
         tsig_num: 4,
         tsig_denom: 4,
@@ -371,6 +437,8 @@ async fn process_offline_stems_bounce_cancels_and_restores_track_state() {
                 crate::wav_stream::WavBitDepth::Float32,
             )],
         }],
+        mixdown_hw_out_ports: None,
+        hw_outputs: vec![],
         tempo_bpm: 120.0,
         tsig_num: 4,
         tsig_denom: 4,

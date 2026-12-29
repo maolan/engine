@@ -48,11 +48,14 @@ pub struct OfflineStemOutput {
 /// Reserved `offline_bounce_jobs` key for the multi-stem bounce job. Not a
 /// valid track name, so it can never collide with a per-track bounce.
 pub const STEMS_BOUNCE_JOB_KEY: &str = "\0stems";
+pub const MIXDOWN_BOUNCE_TRACK_KEY: &str = "\0mixdown";
 
 #[derive(Clone, Debug)]
 pub struct OfflineStemsBounceWork {
     pub state: Arc<crate::state::StateSnapshot>,
     pub stems: Vec<OfflineBounceStem>,
+    pub mixdown_hw_out_ports: Option<Vec<usize>>,
+    pub hw_outputs: Vec<Arc<crate::audio::io::AudioIO>>,
     pub tempo_bpm: f64,
     pub tsig_num: u16,
     pub tsig_denom: u16,
