@@ -126,7 +126,11 @@ impl Engine {
     /// every stem in a single pass, so the job owns the graph just like a
     /// single-track bounce and is registered under a reserved key.
     pub(crate) async fn handle_stems_offline_bounce(&mut self, action: Action) {
-        let Action::StemsOfflineBounce { stems } = action else {
+        let Action::StemsOfflineBounce {
+            stems,
+            mixdown_hw_out_ports,
+        } = action
+        else {
             return;
         };
         if self
@@ -145,7 +149,19 @@ impl Engine {
                 .await;
             return;
         }
+        if mixdown_hw_out_ports.as_ref().is_some_and(Vec::is_empty) {
+            self.notify_clients(Err(
+                "Mixdown export requires at least one hw:out port".to_string()
+            ))
+            .await;
+            return;
+        }
         for stem in &stems {
+            if mixdown_hw_out_ports.is_some()
+                && stem.track_name == crate::message::MIXDOWN_BOUNCE_TRACK_KEY
+            {
+                continue;
+            }
             if let Err(e) = self.track_handle_or_err(&stem.track_name) {
                 self.notify_clients(Err(e)).await;
                 return;
@@ -167,7 +183,10 @@ impl Engine {
         let Some(worker_index) = worker_index else {
             self.dispatch
                 .pending_requests
-                .push_front(Action::StemsOfflineBounce { stems });
+                .push_front(Action::StemsOfflineBounce {
+                    stems,
+                    mixdown_hw_out_ports,
+                });
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -180,6 +199,8 @@ impl Engine {
         let job = crate::message::OfflineStemsBounceWork {
             state: self.state_snapshot.load_full(),
             stems,
+            mixdown_hw_out_ports,
+            hw_outputs: self.all_hw_output_audio_ports(),
             tempo_bpm: self.transport.tempo_bpm,
             tsig_num: self.transport.tsig_num,
             tsig_denom: self.transport.tsig_denom,

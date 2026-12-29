@@ -23,7 +23,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-10-31
+          toolchain: nightly
           components: rustfmt, clippy, miri
 
       - name: Cache Rust dependencies

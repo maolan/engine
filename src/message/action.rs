@@ -411,6 +411,7 @@ pub enum Action {
     /// capturing all stems simultaneously like realtime playback.
     StemsOfflineBounce {
         stems: Vec<OfflineBounceStem>,
+        mixdown_hw_out_ports: Option<Vec<usize>>,
     },
     /// Terminal report of a completed multi-stem bounce; echoes the stems
     /// (with `output_path` / `length_samples`) so callers can collect them.
