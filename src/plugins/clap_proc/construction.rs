@@ -17,6 +17,7 @@ impl ClapProcessor {
         input_count: usize,
         output_count: usize,
         host_binary: PathBuf,
+        track_name: &str,
     ) -> Result<Self, String> {
         let (plugin_path, plugin_id) = split_plugin_spec(plugin_spec);
 
@@ -32,6 +33,7 @@ impl ClapProcessor {
             plugin_spec: &plugin_spec,
             instance_id: &instance_id,
             extra_args: &[],
+            track_name: Some(track_name),
         })?;
 
         let header = unsafe { header_ref(mapping.as_ptr()) };

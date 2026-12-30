@@ -63,6 +63,7 @@ fn clap_processor_processes_audio() {
         2,
         2,
         host_bin,
+        "test",
     )
     .expect("should create processor");
 
@@ -104,7 +105,7 @@ fn clap_processor_crash_bypass() {
         return;
     }
 
-    let processor = ClapProcessor::new(48000.0, 256, "__crash__", 1, 1, host_bin)
+    let processor = ClapProcessor::new(48000.0, 256, "__crash__", 1, 1, host_bin, "test")
         .expect("should create processor for crash test");
 
     processor.setup_audio_ports();
@@ -152,7 +153,7 @@ fn clap_bypass_reports_zero_latency() {
     if !host_bin.exists() {
         return;
     }
-    let Ok(processor) = ClapProcessor::new(48000.0, 256, "__test__", 1, 1, host_bin) else {
+    let Ok(processor) = ClapProcessor::new(48000.0, 256, "__test__", 1, 1, host_bin, "test") else {
         return;
     };
     let mapping = processor.mapping.as_ref().expect("mapping exists");
@@ -261,6 +262,7 @@ fn clap_processor_forwards_midi_input_port_events_to_synth() {
         0,
         2,
         host_bin,
+        "test",
     )
     .expect("should create Maolan Synth processor");
 

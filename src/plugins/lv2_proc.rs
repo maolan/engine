@@ -108,6 +108,7 @@ impl Lv2Processor {
                 &num_inputs_str,
                 &num_outputs_str,
             ],
+            track_name: None,
         })?;
 
         let header = unsafe { header_ref(mapping.as_ptr()) };

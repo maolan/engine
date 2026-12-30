@@ -64,6 +64,7 @@ impl TrackData {
                             channels.max(1),
                             channels.max(1),
                             host_binary,
+                            &self.name,
                         ) {
                             Ok(p) => p,
                             Err(_) => continue,
