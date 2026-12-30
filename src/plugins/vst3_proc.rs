@@ -124,6 +124,7 @@ impl Vst3Processor {
                 &num_inputs.to_string(),
                 &num_outputs.to_string(),
             ],
+            track_name: None,
         })?;
 
         let header = unsafe { header_ref(mapping.as_ptr()) };

@@ -58,6 +58,7 @@ impl TrackData {
             input_count,
             output_count,
             host_binary,
+            &self.name,
         )?);
         self.clap_plugins.push(ClapInstance::new(id, processor));
         self.invalidate_audio_route_cache();

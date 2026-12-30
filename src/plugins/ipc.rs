@@ -71,6 +71,7 @@ pub struct HostSpawnArgs<'a> {
     pub plugin_spec: &'a str,
     pub instance_id: &'a str,
     pub extra_args: &'a [&'a str],
+    pub track_name: Option<&'a str>,
 }
 
 pub fn spawn_host(
@@ -91,6 +92,9 @@ pub fn spawn_host(
     let mut events = EventPair::new().map_err(|e| format!("failed to create event pipes: {e}"))?;
 
     let mut cmd = Command::new(args.host_binary);
+    if let Some(track_name) = args.track_name {
+        cmd.env("MAOLAN_TRACK_NAME", track_name);
+    }
     cmd.arg(args.format)
         .arg(args.plugin_spec)
         .arg(&shm_name)
