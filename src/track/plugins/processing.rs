@@ -120,7 +120,11 @@ impl TrackData {
                                 }));
                             scratch.output_ptrs.clear();
                             scratch.output_slices.clear();
-                            for port in processor.audio_outputs_snapshot().iter() {
+                            let output_ports = processor.audio_outputs_snapshot();
+                            // Reserve first: inserting below must not grow the map,
+                            // which would move buffers already pointed to in output_ptrs.
+                            output_buffers.reserve(output_ports.len());
+                            for port in output_ports.iter() {
                                 let key = Arc::as_ptr(port) as usize;
                                 let buffer = output_buffers.entry(key).or_default();
                                 buffer.clear();
@@ -211,7 +215,11 @@ impl TrackData {
                                 }));
                             scratch.output_ptrs.clear();
                             scratch.output_slices.clear();
-                            for port in processor.audio_outputs_snapshot().iter() {
+                            let output_ports = processor.audio_outputs_snapshot();
+                            // Reserve first: inserting below must not grow the map,
+                            // which would move buffers already pointed to in output_ptrs.
+                            output_buffers.reserve(output_ports.len());
+                            for port in output_ports.iter() {
                                 let key = Arc::as_ptr(port) as usize;
                                 let buffer = output_buffers.entry(key).or_default();
                                 buffer.clear();
@@ -289,7 +297,11 @@ impl TrackData {
                                 }));
                             scratch.output_ptrs.clear();
                             scratch.output_slices.clear();
-                            for port in processor.audio_outputs_snapshot().iter() {
+                            let output_ports = processor.audio_outputs_snapshot();
+                            // Reserve first: inserting below must not grow the map,
+                            // which would move buffers already pointed to in output_ptrs.
+                            output_buffers.reserve(output_ports.len());
+                            for port in output_ports.iter() {
                                 let key = Arc::as_ptr(port) as usize;
                                 let buffer = output_buffers.entry(key).or_default();
                                 buffer.clear();
@@ -367,7 +379,11 @@ impl TrackData {
                                 }));
                             scratch.output_ptrs.clear();
                             scratch.output_slices.clear();
-                            for port in processor.audio_outputs_snapshot().iter() {
+                            let output_ports = processor.audio_outputs_snapshot();
+                            // Reserve first: inserting below must not grow the map,
+                            // which would move buffers already pointed to in output_ptrs.
+                            output_buffers.reserve(output_ports.len());
+                            for port in output_ports.iter() {
                                 let key = Arc::as_ptr(port) as usize;
                                 let buffer = output_buffers.entry(key).or_default();
                                 buffer.clear();
