@@ -161,12 +161,11 @@ impl TrackData {
                             }
                             for ev in processor.drain_echoed_parameters() {
                                 self.rt.echoed_parameter_updates.push(
-                                    crate::message::Action::TrackSetClapParameter {
-                                        track_name: self.name.clone(),
-                                        instance_id: self.clap_plugins[idx].id,
-                                        param_id: ev.param_index,
-                                        value: ev.value as f64,
-                                    },
+                                    crate::track::clap_parameter_event_action(
+                                        &self.name,
+                                        self.clap_plugins[idx].id,
+                                        ev,
+                                    ),
                                 );
                             }
                             for evt in midi_outputs {

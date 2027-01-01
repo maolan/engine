@@ -1,5 +1,49 @@
 use super::*;
 
+#[cfg(feature = "plugins")]
+#[test]
+fn clap_gesture_echoes_do_not_become_zero_valued_parameter_changes() {
+    let begin = clap_parameter_event_action(
+        "Track",
+        7,
+        maolan_plugin_protocol::protocol::ParameterEvent {
+            param_index: 42,
+            value: 0.0,
+            sample_offset: 16,
+            event_kind: maolan_plugin_protocol::PARAM_EVENT_GESTURE_BEGIN,
+        },
+    );
+    assert!(matches!(
+        begin,
+        crate::message::Action::TrackBeginClapParameterEdit {
+            instance_id: 7,
+            param_id: 42,
+            frame: 16,
+            ..
+        }
+    ));
+
+    let end = clap_parameter_event_action(
+        "Track",
+        7,
+        maolan_plugin_protocol::protocol::ParameterEvent {
+            param_index: 42,
+            value: 0.0,
+            sample_offset: 16,
+            event_kind: maolan_plugin_protocol::PARAM_EVENT_GESTURE_END,
+        },
+    );
+    assert!(matches!(
+        end,
+        crate::message::Action::TrackEndClapParameterEdit {
+            instance_id: 7,
+            param_id: 42,
+            frame: 16,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn plugin_output_route_reports_only_connected_ports() {
     let mut track = TrackData::new("Synth".to_string(), 2, 2, 0, 0, 256, 48_000.0);

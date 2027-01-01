@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+type ParameterSnapshot = (Vec<ClapParameterInfo>, HashMap<u32, f64>);
+
 impl ClapProcessor {
     pub fn parameter_infos(&self) -> Vec<ClapParameterInfo> {
         self.param_infos.clone()
@@ -16,7 +18,7 @@ impl ClapProcessor {
     pub(super) fn fetch_parameter_infos(
         mapping: &ShmMapping,
         events: &EventPair,
-    ) -> Result<Vec<ClapParameterInfo>, String> {
+    ) -> Result<ParameterSnapshot, String> {
         let ptr = mapping.as_ptr();
         let header = unsafe { header_mut(ptr) };
 
@@ -50,9 +52,9 @@ impl ClapProcessor {
     pub(super) fn deserialize_clap_parameters(
         scratch: *const u8,
         size: usize,
-    ) -> Result<Vec<ClapParameterInfo>, String> {
-        if size < 4 {
-            return Err("scratch too small for CLAP parameters".to_string());
+    ) -> Result<ParameterSnapshot, String> {
+        if !(4..=SCRATCH_SIZE).contains(&size) {
+            return Err("invalid scratch size for CLAP parameters".to_string());
         }
         let mut offset = 0usize;
 
@@ -131,7 +133,20 @@ impl ClapProcessor {
             });
         }
 
-        Ok(params)
+        // Older hosts send only metadata. Newer hosts append live values in
+        // parameter order, using NaN for unreadable parameters.
+        let mut values = HashMap::new();
+        if params.len() == (size - offset) / 8 {
+            for param in &params {
+                // The remaining bytes cover one unaligned f64 per parameter.
+                let value = unsafe { std::ptr::read_unaligned(scratch.add(offset).cast::<f64>()) };
+                if value.is_finite() {
+                    values.insert(param.id, value);
+                }
+                offset += 8;
+            }
+        }
+        Ok((params, values))
     }
 
     pub fn parameter_values(&self) -> HashMap<u32, f64> {
@@ -139,6 +154,21 @@ impl ClapProcessor {
             .iter()
             .map(|(&id, value)| (id, f64::from_bits(value.load(Ordering::Relaxed))))
             .collect()
+    }
+
+    pub fn parameter_value(&self, param_id: u32) -> Option<f64> {
+        self.param_values
+            .get(&param_id)
+            .map(|value| f64::from_bits(value.load(Ordering::Relaxed)))
+    }
+
+    // The editor already applied this value. Sending it back to the plugin
+    // would replay stale positions during a drag.
+    pub(crate) fn accept_parameter_echo(&self, param_id: u32, value: f64) -> Option<f64> {
+        let slot = self.param_values.get(&param_id)?;
+        Some(f64::from_bits(
+            slot.swap(value.to_bits(), Ordering::Relaxed),
+        ))
     }
 
     pub fn set_parameter(&self, param_id: u32, value: f64) -> Result<(), String> {
@@ -165,6 +195,35 @@ impl ClapProcessor {
                 event_kind: maolan_plugin_protocol::PARAM_EVENT_VALUE,
             };
             if !ring.push(ev) {}
+        }
+        Ok(())
+    }
+
+    pub fn flush_parameter_update(&self) -> Result<(), String> {
+        let (mapping, events) = match (&self.mapping, &self.events) {
+            (Some(mapping), Some(events)) => (mapping, events),
+            _ => return Err("CLAP processor not initialized".to_string()),
+        };
+        let ptr = mapping.as_ptr();
+        let header = unsafe { header_mut(ptr) };
+        header
+            .request_type
+            .store(REQUEST_CLAP_FLUSH_PARAMS, Ordering::Release);
+        header.request_status.store(0, Ordering::Release);
+        if let Err(error) = events.signal_host() {
+            header.request_type.store(0, Ordering::Release);
+            return Err(format!(
+                "Failed to signal host for parameter flush: {error}"
+            ));
+        }
+        if let Err(error) = wait_for_host_request_complete(header, events, Duration::from_secs(5)) {
+            header.request_type.store(0, Ordering::Release);
+            return Err(format!("Host did not complete parameter flush: {error}"));
+        }
+        let status = header.request_status.load(Ordering::Acquire);
+        header.request_type.store(0, Ordering::Release);
+        if status != 1 {
+            return Err("Parameter flush failed in host".to_string());
         }
         Ok(())
     }

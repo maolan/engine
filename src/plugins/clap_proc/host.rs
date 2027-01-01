@@ -248,16 +248,30 @@ impl ClapProcessor {
         result
     }
 
-    pub fn drain_echoed_parameters(&self) -> Vec<ParameterEvent> {
-        let mut result = Vec::new();
-        if let Some(ref mapping) = self.mapping {
-            let ring = unsafe {
+    fn parameter_echo_ring(&self) -> Option<RingBuffer<ParameterEvent>> {
+        self.mapping.as_ref().map(|mapping| {
+            // The mapping owns the ring storage and indices for this borrow.
+            unsafe {
                 let buf = echo_ring_ptr(mapping.as_ptr());
                 let (w, r) = echo_indices(mapping.as_ptr());
                 RingBuffer::new(buf, w, r, RING_CAPACITY)
-            };
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_test_parameter_echo(&self, event: ParameterEvent) {
+        assert!(self.parameter_echo_ring().unwrap().push(event));
+    }
+
+    pub fn drain_echoed_parameters(&self) -> Vec<ParameterEvent> {
+        let mut result = Vec::new();
+        if let Some(ring) = self.parameter_echo_ring() {
             while let Some(ev) = ring.pop() {
-                result.push(ev);
+                // Modulation offsets do not change the stored base value.
+                if ev.event_kind != maolan_plugin_protocol::PARAM_EVENT_MOD {
+                    result.push(ev);
+                }
             }
         }
         result

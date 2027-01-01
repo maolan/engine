@@ -82,13 +82,24 @@ impl ClapProcessor {
             .map(|_| Arc::new(MIDIIO::new()))
             .collect::<Vec<_>>();
 
-        let param_infos = Self::fetch_parameter_infos(&mapping, &events).unwrap_or_else(|e| {
-            tracing::warn!("Failed to fetch CLAP parameter infos: {e}");
-            Vec::new()
-        });
+        let (param_infos, values) =
+            Self::fetch_parameter_infos(&mapping, &events).unwrap_or_else(|e| {
+                tracing::warn!("Failed to fetch CLAP parameter infos: {e}");
+                Default::default()
+            });
         let param_values = param_infos
             .iter()
-            .map(|info| (info.id, AtomicU64::new(info.default_value.to_bits())))
+            .map(|info| {
+                (
+                    info.id,
+                    AtomicU64::new(
+                        values
+                            .get(&info.id)
+                            .unwrap_or(&info.default_value)
+                            .to_bits(),
+                    ),
+                )
+            })
             .collect();
 
         let bypassed = Arc::new(AtomicBool::new(false));

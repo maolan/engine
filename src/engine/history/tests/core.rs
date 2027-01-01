@@ -191,3 +191,32 @@ fn should_record_covers_recent_transport_and_lv2_actions() {
         }));
     }
 }
+
+#[cfg(feature = "plugins")]
+#[test]
+fn overlapping_clap_parameter_gestures_share_one_history_group() {
+    let (_tx, rx) = tokio::sync::mpsc::channel(8);
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let mut engine = Engine::new(rx, tx);
+    engine.begin_clap_parameter_gesture("Track", 1, 10);
+    engine.begin_clap_parameter_gesture("Track", 1, 11);
+    let group = engine
+        .history_group
+        .as_mut()
+        .expect("gesture history group");
+    group
+        .forward_actions
+        .extend([Action::SetTempo(120.0), Action::SetLoopEnabled(true)]);
+    group
+        .inverse_actions
+        .extend([Action::SetTempo(110.0), Action::SetLoopEnabled(false)]);
+
+    engine.end_clap_parameter_gesture("Track", 1, 10);
+    assert!(engine.history_group.is_some());
+    assert!(engine.history.undo().is_none());
+
+    engine.end_clap_parameter_gesture("Track", 1, 11);
+    assert!(engine.history_group.is_none());
+    let undo = engine.history.undo().expect("grouped undo entry");
+    assert_eq!(undo.len(), 2);
+}

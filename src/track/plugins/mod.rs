@@ -15,6 +15,7 @@ use std::{
 mod clap;
 mod clap_parameters;
 mod clap_state;
+pub use clap_parameters::clap_parameter_event_action;
 mod connections;
 mod graphs;
 mod io;

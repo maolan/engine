@@ -172,6 +172,48 @@ fn clap_bypass_reports_zero_latency() {
     ignore = "plugin host integration requires child processes and OS facilities unavailable under Miri"
 )]
 #[test]
+fn clap_parameter_update_applies_without_process_call() {
+    let host = find_host_binary();
+    let plugin = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .parent()
+        .unwrap()
+        .join("plugins/target/debug/libmaolan_plugins.so");
+    if !host.exists() || !plugin.exists() {
+        return;
+    }
+    let processor = ClapProcessor::new(
+        48_000.0,
+        256,
+        &format!("{}::rs.maolan.equalizer", plugin.display()),
+        2,
+        2,
+        host,
+        "test",
+    )
+    .expect("EQ processor");
+    let parameter = processor
+        .parameter_infos()
+        .into_iter()
+        .find(|parameter| parameter.name == "P1 On")
+        .expect("P1 On parameter");
+
+    processor
+        .set_parameter(parameter.id, 1.0)
+        .expect("set P1 On");
+    processor.flush_parameter_update().expect("flush P1 On");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let state = processor.snapshot_state().expect("EQ state");
+    let text = std::str::from_utf8(&state.bytes).expect("UTF-8 EQ state");
+    let json = text.split_once('\n').expect("EQ state header").1;
+    let value: serde_json::Value = serde_json::from_str(json).expect("EQ state JSON");
+    assert_eq!(value["params"]["P1 On"], 1.0);
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "plugin host integration requires child processes and OS facilities unavailable under Miri"
+)]
+#[test]
 fn clap_track_integration() {
     use crate::track::Track;
 

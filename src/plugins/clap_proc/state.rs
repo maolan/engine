@@ -86,6 +86,18 @@ impl ClapProcessor {
         if status != 1 {
             return Err("State restore failed in host".to_string());
         }
+        // Undo reads the pre-edit value from this cache. Loading opaque plugin
+        // state changes parameters without sending individual edit events.
+        match Self::fetch_parameter_infos(mapping, events) {
+            Ok((_, values)) => {
+                for (id, value) in values {
+                    if let Some(slot) = self.param_values.get(&id) {
+                        slot.store(value.to_bits(), Ordering::Relaxed);
+                    }
+                }
+            }
+            Err(error) => tracing::warn!("Failed to refresh restored CLAP parameters: {error}"),
+        }
         Ok(())
     }
 

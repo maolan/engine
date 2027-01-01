@@ -43,6 +43,8 @@ pub use instances::AuInstance;
 pub use instances::Lv2Instance;
 #[cfg(feature = "plugins")]
 pub use instances::{ClapInstance, Vst3Instance};
+#[cfg(feature = "plugins")]
+pub(crate) use plugins::clap_parameter_event_action;
 pub use process::TrackMonitorKind;
 pub(crate) use streaming::{DEFAULT_RING_BUFFER_MULTIPLIER, set_ring_buffer_multiplier};
 

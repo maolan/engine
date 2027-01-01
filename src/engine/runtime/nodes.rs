@@ -71,7 +71,7 @@ impl Engine {
                 .insert(track_name, output_linear);
         }
         for action in parameter_updates {
-            self.notify_clients(Ok(action)).await;
+            self.handle_parameter_echo(action).await;
         }
         let now = Instant::now();
         let (jobs, done) = self.executor.on_node_done(epoch, node, now);

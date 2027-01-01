@@ -17,7 +17,7 @@ impl Engine {
         drop(state);
 
         for action in updates {
-            self.notify_clients(Ok(action)).await;
+            self.handle_parameter_echo(action).await;
         }
     }
 }

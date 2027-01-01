@@ -42,6 +42,89 @@ async fn set_osc_enabled_starts_and_stops_server() {
     assert!(engine.osc_server.is_none());
 }
 
+#[cfg(feature = "plugins")]
+#[cfg_attr(
+    miri,
+    ignore = "plugin host integration requires child processes and OS facilities unavailable under Miri"
+)]
+#[tokio::test]
+async fn undo_restores_deleted_eq_band_while_stopped() {
+    let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let host = root.join("maolan/target/debug/maolan-plugin-host");
+    let plugin = root.join("plugins/target/debug/libmaolan_plugins.so");
+    if !host.exists() || !plugin.exists() {
+        return;
+    }
+    let processor = Arc::new(
+        crate::clap_proc::ClapProcessor::new(
+            48_000.0,
+            256,
+            &format!("{}::rs.maolan.equalizer", plugin.display()),
+            2,
+            2,
+            host,
+            "test",
+        )
+        .expect("EQ processor"),
+    );
+    let parameter = processor
+        .parameter_infos()
+        .into_iter()
+        .find(|parameter| parameter.name == "P1 On")
+        .expect("P1 On parameter");
+    let mut track = Track::new("track".to_string(), 2, 2, 0, 0, 256, 48_000.0);
+    track
+        .clap_plugins
+        .push(crate::track::ClapInstance::new(7, processor.clone()));
+    let (mut engine, _client_rx) = make_engine_with_client();
+    insert_track(&mut engine, track);
+
+    let band_enabled = || {
+        let state = processor.snapshot_state().unwrap();
+        let text = std::str::from_utf8(&state.bytes).unwrap();
+        let json = text.split_once('\n').unwrap().1;
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        value["params"]["P1 On"].as_f64().unwrap() == 1.0
+    };
+    processor.set_parameter(parameter.id, 1.0).unwrap();
+    processor.flush_parameter_update().unwrap();
+    let enabled = processor.snapshot_state().unwrap();
+    processor.set_parameter(parameter.id, 0.0).unwrap();
+    processor.flush_parameter_update().unwrap();
+    let disabled = processor.snapshot_state().unwrap();
+    processor.restore_state(&enabled).unwrap();
+    assert_eq!(processor.parameter_value(parameter.id), Some(1.0));
+
+    // The editor changes the plugin before it reports the gesture. Simulate
+    // that change without updating the engine's cached pre-edit value.
+    processor.restore_state(&disabled).unwrap();
+    processor.accept_parameter_echo(parameter.id, 1.0);
+    assert!(!band_enabled());
+    for event_kind in [
+        maolan_plugin_protocol::PARAM_EVENT_GESTURE_BEGIN,
+        maolan_plugin_protocol::PARAM_EVENT_VALUE,
+        maolan_plugin_protocol::PARAM_EVENT_GESTURE_END,
+    ] {
+        processor.push_test_parameter_echo(maolan_plugin_protocol::protocol::ParameterEvent {
+            param_index: parameter.id,
+            value: 0.0,
+            sample_offset: 0,
+            event_kind,
+        });
+    }
+    engine.poll_stopped_plugin_parameter_echoes().await;
+    assert!(engine.history.is_dirty());
+    assert_eq!(processor.parameter_value(parameter.id), Some(0.0));
+    engine.handle_request(Action::Undo).await;
+    assert!(band_enabled());
+    assert!(!engine.history.is_dirty());
+    engine.handle_request(Action::Redo).await;
+    assert!(!band_enabled());
+}
+
 #[cfg_attr(
     all(miri, any(target_os = "freebsd", target_os = "macos")),
     ignore = "Tokio runtime uses kqueue, which Miri does not support on FreeBSD or macOS"

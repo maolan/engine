@@ -859,15 +859,17 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
         Action::TrackSetClapParameter {
             track_name,
             instance_id,
+            param_id,
             ..
         } => {
             let track = state.tracks.get(track_name)?;
             let track = track.lock();
-            let snapshot = track.clap_snapshot_state(*instance_id).ok()?;
-            Some(Action::TrackClapRestoreState {
+            let value = track.clap_parameter_value(*instance_id, *param_id)?;
+            Some(Action::TrackSetClapParameter {
                 track_name: track_name.clone(),
                 instance_id: *instance_id,
-                state: snapshot,
+                param_id: *param_id,
+                value,
             })
         }
 
@@ -876,18 +878,18 @@ pub(crate) fn undo_inverse(action: &Action, state: &State) -> Option<Action> {
             track_name,
             clip_idx,
             instance_id,
+            param_id,
             ..
         } => {
             let track = state.tracks.get(track_name)?;
             let mut track = track.lock();
-            let (_, snapshot) = track
-                .clip_clap_snapshot_state(*clip_idx, *instance_id)
-                .ok()?;
-            Some(Action::ClipClapRestoreState {
+            let value = track.clip_clap_parameter_value(*clip_idx, *instance_id, *param_id)?;
+            Some(Action::ClipSetClapParameter {
                 track_name: track_name.clone(),
                 clip_idx: *clip_idx,
                 instance_id: *instance_id,
-                state: snapshot,
+                param_id: *param_id,
+                value,
             })
         }
 
