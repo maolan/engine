@@ -3,6 +3,53 @@ use crate::message::{Event, QueryReply};
 use crate::osc::{OscArg, build_error_packet, build_osc_packet};
 
 impl Engine {
+    pub(crate) async fn handle_parameter_echo(&mut self, action: Action) {
+        #[cfg(feature = "plugins")]
+        match &action {
+            Action::TrackBeginClapParameterEdit {
+                track_name,
+                instance_id,
+                param_id,
+                ..
+            } => self.begin_clap_parameter_gesture(track_name, *instance_id, *param_id),
+            Action::TrackEndClapParameterEdit {
+                track_name,
+                instance_id,
+                param_id,
+                ..
+            } => self.end_clap_parameter_gesture(track_name, *instance_id, *param_id),
+            Action::TrackSetClapParameter {
+                track_name,
+                instance_id,
+                param_id,
+                value,
+            } => {
+                let previous = self.track_handle_by_name(track_name).and_then(|track| {
+                    let track = track.lock();
+                    let plugin = track
+                        .clap_plugins
+                        .iter()
+                        .find(|plugin| plugin.id == *instance_id)?;
+                    plugin.processor.accept_parameter_echo(*param_id, *value)
+                });
+                if let Some(previous) = previous
+                    && previous as f32 != *value as f32
+                    && !self.history_suspended
+                {
+                    let inverse = Action::TrackSetClapParameter {
+                        track_name: track_name.clone(),
+                        instance_id: *instance_id,
+                        param_id: *param_id,
+                        value: previous,
+                    };
+                    self.record_action_with_inverse(action.clone(), vec![inverse]);
+                }
+            }
+            _ => {}
+        }
+        self.notify_clients(Ok(action)).await;
+    }
+
     pub(crate) async fn notify_clients(&mut self, action: Result<Action, String>) {
         self.clients.retain(|client| !client.is_closed());
         for client in self.clients.iter() {

@@ -30,6 +30,70 @@ fn move_to_empty_track_can_be_undone() {
             if from.track_name == "dst" && from.clip_index == 0 && to.track_name == "src" && to.sample_offset == 20));
 }
 
+#[cfg(feature = "plugins")]
+#[cfg_attr(
+    miri,
+    ignore = "plugin host integration requires child processes and OS facilities unavailable under Miri"
+)]
+#[test]
+fn clap_parameter_inverse_uses_cached_pre_edit_value() {
+    let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let host = root.join("maolan/target/debug/maolan-plugin-host");
+    let plugin = root.join("plugins/target/debug/libmaolan_plugins.so");
+    if !host.exists() || !plugin.exists() {
+        return;
+    }
+    let processor = Arc::new(
+        crate::clap_proc::ClapProcessor::new(
+            48_000.0,
+            256,
+            &format!("{}::rs.maolan.equalizer", plugin.display()),
+            2,
+            2,
+            host,
+            "test",
+        )
+        .expect("EQ processor"),
+    );
+    let parameter = processor
+        .parameter_infos()
+        .into_iter()
+        .next()
+        .expect("EQ parameter");
+    let previous = processor
+        .parameter_value(parameter.id)
+        .expect("cached value");
+    let mut track = Track::new("t".to_string(), 2, 2, 0, 0, 256, 48_000.0);
+    track
+        .clap_plugins
+        .push(crate::track::ClapInstance::new(7, processor));
+    let state = make_state_with_track(track);
+
+    let inverse = create_inverse_action(
+        &Action::TrackSetClapParameter {
+            track_name: "t".to_string(),
+            instance_id: 7,
+            param_id: parameter.id,
+            value: parameter.max_value,
+        },
+        &state,
+    )
+    .expect("CLAP parameter inverse");
+
+    assert!(matches!(
+        inverse,
+        Action::TrackSetClapParameter {
+            track_name,
+            instance_id: 7,
+            param_id,
+            value,
+        } if track_name == "t" && param_id == parameter.id && value == previous
+    ));
+}
+
 #[test]
 fn create_inverse_action_for_same_track_clip_move_reverses_last_destination_clip() {
     let track = Track::new("t".to_string(), 1, 1, 0, 0, 64, 48_000.0);

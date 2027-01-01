@@ -20,9 +20,13 @@ impl Engine {
         }
         match self.track_handle_or_err(track_name) {
             Ok(track) => {
-                if let Err(e) = track
-                    .lock()
-                    .set_clap_parameter(instance_id, param_id, value)
+                let track = track.lock();
+                if let Err(e) = track.set_clap_parameter(instance_id, param_id, value) {
+                    self.notify_clients(Err(e)).await;
+                    return true;
+                }
+                if !self.transport.playing
+                    && let Err(e) = track.flush_clap_parameter_update(instance_id)
                 {
                     self.notify_clients(Err(e)).await;
                     return true;
@@ -57,10 +61,15 @@ impl Engine {
         }
         match self.track_handle_or_err(track_name) {
             Ok(track) => {
+                let mut track = track.lock();
                 if let Err(e) =
-                    track
-                        .lock()
-                        .clip_set_clap_parameter(clip_idx, instance_id, param_id, value)
+                    track.clip_set_clap_parameter(clip_idx, instance_id, param_id, value)
+                {
+                    self.notify_clients(Err(e)).await;
+                    return true;
+                }
+                if !self.transport.playing
+                    && let Err(e) = track.clip_flush_clap_parameter_update(clip_idx, instance_id)
                 {
                     self.notify_clients(Err(e)).await;
                     return true;
@@ -170,6 +179,7 @@ impl Engine {
                     self.notify_clients(Err(e)).await;
                     return true;
                 }
+                self.begin_clap_parameter_gesture(track_name, instance_id, param_id);
                 self.notify_clients(Ok(a.clone())).await;
             }
             Err(e) => {
@@ -206,6 +216,7 @@ impl Engine {
                     self.notify_clients(Err(e)).await;
                     return true;
                 }
+                self.end_clap_parameter_gesture(track_name, instance_id, param_id);
                 self.notify_clients(Ok(a.clone())).await;
             }
             Err(e) => {

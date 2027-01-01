@@ -54,12 +54,11 @@ impl TrackData {
                 let track_name = &self.name;
                 for ev in processor.drain_echoed_parameters() {
                     self.rt.echoed_parameter_updates.push(
-                        crate::message::Action::TrackSetClapParameter {
-                            track_name: track_name.clone(),
-                            instance_id: self.clap_plugins[index].id,
-                            param_id: ev.param_index,
-                            value: ev.value as f64,
-                        },
+                        crate::track::clap_parameter_event_action(
+                            track_name,
+                            self.clap_plugins[index].id,
+                            ev,
+                        ),
                     );
                 }
                 for evt in outputs {

@@ -439,17 +439,21 @@ impl Engine {
         }
 
         if let Some(inverse) = inverse_actions {
-            if let Some(group) = self.history_group.as_mut() {
-                group.forward_actions.push(action_to_process.clone());
-                group.inverse_actions.splice(0..0, inverse);
-            } else {
-                self.history.record(UndoEntry {
-                    forward_actions: vec![action_to_process.clone()],
-                    inverse_actions: inverse,
-                });
-            }
+            self.record_action_with_inverse(action_to_process.clone(), inverse);
         }
 
         self.notify_clients(Ok(action_to_process)).await;
+    }
+
+    pub(crate) fn record_action_with_inverse(&mut self, action: Action, inverse: Vec<Action>) {
+        if let Some(group) = self.history_group.as_mut() {
+            group.forward_actions.push(action);
+            group.inverse_actions.splice(0..0, inverse);
+        } else {
+            self.history.record(UndoEntry {
+                forward_actions: vec![action],
+                inverse_actions: inverse,
+            });
+        }
     }
 }

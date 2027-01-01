@@ -112,6 +112,53 @@ pub(crate) fn compress_history_group(group: &mut UndoEntry) {
 }
 
 impl Engine {
+    fn finish_history_group(&mut self) {
+        if let Some(mut group) = self.history_group.take()
+            && !group.forward_actions.is_empty()
+            && !group.inverse_actions.is_empty()
+        {
+            compress_history_group(&mut group);
+            self.history.record(group);
+        }
+    }
+
+    #[cfg(feature = "plugins")]
+    pub(crate) fn begin_clap_parameter_gesture(
+        &mut self,
+        track_name: &str,
+        instance_id: usize,
+        param_id: u32,
+    ) {
+        let was_empty = self.clap_parameter_gestures.is_empty();
+        self.clap_parameter_gestures
+            .insert((track_name.to_string(), instance_id, param_id));
+        if was_empty {
+            self.clap_parameter_gesture_owns_history_group = self.history_group.is_none();
+            if self.clap_parameter_gesture_owns_history_group {
+                self.history_group = Some(UndoEntry {
+                    forward_actions: vec![],
+                    inverse_actions: vec![],
+                });
+            }
+        }
+    }
+
+    #[cfg(feature = "plugins")]
+    pub(crate) fn end_clap_parameter_gesture(
+        &mut self,
+        track_name: &str,
+        instance_id: usize,
+        param_id: u32,
+    ) {
+        self.clap_parameter_gestures
+            .remove(&(track_name.to_string(), instance_id, param_id));
+        if self.clap_parameter_gestures.is_empty() && self.clap_parameter_gesture_owns_history_group
+        {
+            self.clap_parameter_gesture_owns_history_group = false;
+            self.finish_history_group();
+        }
+    }
+
     /// History and session-restore request arms.
     pub(crate) async fn handle_history_request(&mut self, a: Action) -> bool {
         match a {
@@ -123,15 +170,7 @@ impl Engine {
                     });
                 }
             }
-            Action::EndHistoryGroup => {
-                if let Some(mut group) = self.history_group.take()
-                    && !group.forward_actions.is_empty()
-                    && !group.inverse_actions.is_empty()
-                {
-                    compress_history_group(&mut group);
-                    self.history.record(group);
-                }
-            }
+            Action::EndHistoryGroup => self.finish_history_group(),
             Action::MarkHistorySavePoint => {
                 self.history.mark_save_point();
                 self.notify_event(Event::HistoryState {

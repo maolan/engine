@@ -325,6 +325,10 @@ pub struct Engine {
     plan_builder: crate::plan_builder::PlanBuilder,
     history: history::History,
     history_group: Option<UndoEntry>,
+    #[cfg(feature = "plugins")]
+    clap_parameter_gestures: std::collections::HashSet<(String, usize, u32)>,
+    #[cfg(feature = "plugins")]
+    clap_parameter_gesture_owns_history_group: bool,
     history_suspended: bool,
     pub midi_learn: fields::MidiLearnFields,
     /// Wakes the dispatcher immediately when a node worker pushes a result,

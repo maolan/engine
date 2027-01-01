@@ -177,7 +177,7 @@ impl Engine {
                     self.plan_builder.mark_dirty();
                 }
                 for action in result.parameter_updates.drain(..) {
-                    self.notify_clients(Ok(action)).await;
+                    self.handle_parameter_echo(action).await;
                 }
             }
             // The arena still holds this cycle's render output; meter it

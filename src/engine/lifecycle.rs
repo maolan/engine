@@ -100,6 +100,10 @@ impl Engine {
             pending_node_jobs: VecDeque::new(),
             history: crate::engine::history::History::default(),
             history_group: None,
+            #[cfg(feature = "plugins")]
+            clap_parameter_gestures: Default::default(),
+            #[cfg(feature = "plugins")]
+            clap_parameter_gesture_owns_history_group: false,
             history_suspended: false,
             midi_learn: Default::default(),
             inline_render,

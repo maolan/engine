@@ -285,12 +285,11 @@ impl TrackData {
 
         for instance in &self.clap_plugins {
             for ev in instance.processor.drain_echoed_parameters() {
-                updates.push(crate::message::Action::TrackSetClapParameter {
-                    track_name: track_name.clone(),
-                    instance_id: instance.id,
-                    param_id: ev.param_index,
-                    value: ev.value as f64,
-                });
+                updates.push(crate::track::clap_parameter_event_action(
+                    &track_name,
+                    instance.id,
+                    ev,
+                ));
             }
         }
 
